@@ -4,12 +4,13 @@ export type GraphNode = {
 };
 export type Relationship = { sourceId: string; targetId: string; evidence?: string };
 export type Measurement = { nodeId: string; metric: string; value: number | null; complete: boolean; quality: string };
-export type MethodPeak = { reading: Measurement; startMs: number; endMs: number };
+export type WindowReading = { reading: Measurement; startMs: number; endMs: number };
 export type Snapshot = {
   sessionId: string; version: number; state: "connecting" | "live" | "ended" | "failed";
   source: { label: string; target?: string | null }; startMs: number | null; endMs: number | null;
   nodes: GraphNode[]; relationships: Relationship[]; measurements: Measurement[];
-  methodPeaks?: MethodPeak[];
+  methodPeaks?: WindowReading[];
+  moduleLatest?: WindowReading[];
   capabilities: { metric: string; method: string; unit: string; quality: string }[];
   loss: { kind: string; metric?: string | null }[]; gaps: number; lastUpdate: string; endReason?: string | null;
 };

@@ -61,11 +61,13 @@ let attaching: { pid: number; previousSession?: string; focus: Element | null } 
 let snapshotFrame = 0;
 
 const controls = connectControls(next => {
+  const callsAvailabilityChanged = control.callsReason !== next.callsReason;
   control = next;
   if (attaching?.pid === next.pid && ["exited", "detached", "restricted", "unsupported", "failed"].includes(next.state)) {
     finishAttach();
   }
   updateStatus();
+  if (callsAvailabilityChanged) render();
 }, pid => {
   attaching = { pid, previousSession: latest?.sessionId, focus: document.activeElement };
   mapContent.inert = inspector.inert = true;
@@ -206,6 +208,8 @@ function choose(node: GraphNode, toggle: boolean, center = true) {
   if (toggle) {
     if (expanded.has(node.id)) expanded.delete(node.id);
     else expanded.add(node.id);
+  } else if (node.kind === "module" && isLibrary(node)) {
+    expanded.add(current.libraryId);
   } else if (node.parentId) {
     expanded.add(node.parentId);
     const parent = displayed.nodes.find(item => item.id === node.parentId);
@@ -241,7 +245,8 @@ function render() {
     buttons[id].disabled = !enabled;
     buttons[id].setAttribute("aria-pressed", String(id === mode));
     buttons[id].title = enabled ? "" : t(id === "combined" ? "Combined view requires at least two metrics."
-      : id === "calls" ? "This source does not provide call counts. For .NET, attach to a build with entry probes."
+      : id === "calls" ? (displayed.source.target === `PID ${control.pid}` ? control.callsReason : null) ??
+        "This source does not provide call counts. Enable call profiling when attaching to a supported .NET process."
       : "This source does not provide the metric.");
   }
   const visibleMetrics = mode === "combined" ? available : [mode];

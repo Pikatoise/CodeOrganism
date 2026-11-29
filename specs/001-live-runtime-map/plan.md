@@ -14,14 +14,14 @@ Build a local browser visualizer and a separate Windows .NET connector. Prove li
 | Backend | C# / .NET 10, ASP.NET Core loopback host. Use TraceEvent for real-time ETW and EventPipe parsing and the diagnostics client for EventPipe attach. |
 | CPU | Real-time ETW sampled CPU profiles, managed frame resolution from runtime method metadata/rundown. Qualify warm attach, selective elevation, latency and overhead in PoC. |
 | Allocations | Managed allocation ticks and event stacks through EventPipe. Label method-level attribution as estimated. |
-| Exact calls | Optional prepared target build with entry probes for selected synchronous managed methods. The standard target attach stays available. |
+| Exact calls | Optional native Windows x64 CLR profiler loaded into an already-running .NET 10 target using `DiagnosticsClient.AttachProfiler`. Use ReJIT for eligible managed methods and account for inlined callers. Keep standard CPU/allocation attach and the existing prepared fixture path. |
 | Browser | TypeScript, Vite, Canvas 2D and semantic HTML. Use a topology-driven seeded layout and independent animation state. |
 | Transport and storage | Versioned loopback HTTP JSON for producers, same-origin SSE for browser snapshots. In-memory session with bounded ingestion and a single latest snapshot. No telemetry disk files or outbound network dependencies. |
 | Tests | Unit and contract checks, Windows integration fixtures, browser checks and paired benchmark runs. See [quickstart](quickstart.md). |
 
 ## Constitution Check
 
-The repository contains an unratified Spec Kit constitution template. No ratified provisions apply. Before research and after design, check the confirmed product constraints: local-only, shared open ingress, honest metric labels, and PoC before MVP. This plan and its contracts preserve all four. Use the confirmed MIT licensing decision when publishing source.
+The repository contains an unratified Spec Kit constitution template. No ratified provisions apply. Before research and after design, check the confirmed product constraints: local-only, shared open ingress, honest metric labels, and PoC before MVP. This plan and its contracts preserve all four. Publish the source under MIT.
 
 ## Project Structure
 
@@ -31,6 +31,7 @@ src/
   CodeOrganism.Protocol/          # wire schema and reference client
   CodeOrganism.Connector.DotNet/  # Windows/.NET attach, attribution and publisher
   CodeOrganism.CallProbes/        # optional exact-mode helper for prepared builds
+  CodeOrganism.Profiler/          # native Windows x64 profiler for live attach and ReJIT
   web/                           # browser map and accessible HTML UI
 samples/
   Workload.Console/
@@ -44,12 +45,16 @@ tests/
 
 Keep runtime-specific discovery, attach and metric interpretation in the connector. The host launches the installed, unelevated first-party connector and relays typed process-selection commands through private stdio. The host never parses ETW or EventPipe. Third-party connectors start separately and publish through the same [ingress](contracts/connector-v1.md). If ETW requires elevation, explicitly prompt for a narrowly scoped Windows worker using a current-user-bound private named pipe, a per-launch nonce and one verified target. The browser, host and main connector remain unelevated. Only the worker manages the elevated trace and it shuts down when the connector closes.
 
+The local attach control opts into call profiling for the selected PID. The connector verifies the process identity, selects a bounded set of eligible application methods, and reads cumulative counters over a process-local channel. It publishes calls through the existing ingestion contract alongside CPU and allocations. Keep registration capabilities consistent with the available collector and preserve coverage through gaps or unsupported methods. Use stable module and method identities shared by all first-party signals. Stop counting, revert instrumented methods and request profiler detach when supported. The target keeps running even if unloading is deferred.
+
+The host retains each admitted module's latest available per-metric rollup in the latest view snapshot. The browser ranks across admitted topology and suppresses text selection in the fullscreen workspace while leaving editable controls usable.
+
 ## Stage gates
 
 1. **CPU PoC**: establish a repeatable warm attach, resolve fixture method names while live and expose unresolved work, rank computation over waiting, and demonstrate the contract and browser. Run the latency and overhead baseline. If the ETW candidate fails, document the failure and qualify an alternative against the same checks before treating CPU as delivered. A stack-appearance demo is useful evidence for topology.
-2. **CPU MVP slice**: adopt the [visual references](DESIGN.md), complete attach/error states, accessibility and pause semantics. The connector example can proceed independently and ships with MVP. Record the qualified Windows matrix and control workload in the quickstart evidence.
+2. **CPU MVP slice**: adopt the [visual references](DESIGN.md), complete attach/error states, accessibility and pause semantics. The connector example can proceed independently and ships with MVP. Record the qualified Windows matrix and control workload in the [release acceptance report](validation/mvp.md).
 3. **Allocations**: pass direction and ranking checks and verify double counting, unknown attribution and estimation labels.
-4. **Exact calls and combined view**: verify supported probe scope and known counts, measure overhead and record the acceptable profile before signing off. Browser attach to the already-running prepared build follows the same workflow.
+4. **Exact calls and combined view**: verify entry counts after attaching to an already-running ordinary build and exercise Calls on an unmodified .NET 10 ASP.NET Core process. Verify unsupported targets and detach behavior. This increment has no throughput benchmark requirement. The [prepared fixture](validation/call-probes.md) remains available as an existing diagnostic path.
 5. **Release**: run all [quickstart](quickstart.md) scenarios, check the offline bundle and MIT notices, and record results. Multi-process maps, recordings and IDE integration remain follow-up features.
 
 ## Performance protocol

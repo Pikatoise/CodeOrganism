@@ -1,4 +1,4 @@
-import type { GraphNode, Measurement, Projection, Snapshot, MethodPeak } from "./graph/layout";
+import type { GraphNode, Measurement, Projection, Snapshot, WindowReading } from "./graph/layout";
 import { displayedRate, methodLabel, metricDetails, toRate, type MetricId } from "./graph/metrics";
 import { transitionText } from "./transition";
 import { isRussian, nodeLabel, number, t } from "./language";
@@ -42,46 +42,41 @@ export function inspect(snapshot: Snapshot, graph: Projection, selected: string 
 
   const byMethod = scope !== "modules";
   const sessionPeaks = scope === "methods";
-  setText(rankMetric, [byMethod && t(sessionPeaks ? "Session peaks" : "This window"),
+  setText(rankMetric, [t(sessionPeaks ? "Session peaks" : byMethod ? "This window" : "Last available reading"),
     t(definition.description), capability?.quality === "estimated" && t("estimated")].filter(Boolean).join(" · "));
   const query = filter.trim().toLowerCase();
-  const nodes = byMethod ? snapshot.nodes.filter(node => node.kind === "method")
-    : graph.nodes.filter(node => node.kind === "module" || node.kind === "library");
-  const candidates = nodes.filter(node => {
+  const candidates = snapshot.nodes.filter(node => {
+    if (node.kind !== (byMethod ? "method" : "module")) return false;
     if (!query) return true;
     const parent = node.parentId ? index.get(node.parentId) : undefined;
     const label = parent ? `${nodeLabel(parent)} / ${nodeLabel(node)}` : nodeLabel(node);
     return label.toLowerCase().includes(query);
   });
   noMatches.hidden = !query || candidates.length > 0 || snapshot.nodes.length === 0;
-  const rankings = new Map<string, MethodPeak>();
-  const readings = (sessionPeaks ? snapshot.methodPeaks : undefined) ??
+  const rankings = new Map<string, WindowReading>();
+  const readings = (sessionPeaks ? snapshot.methodPeaks : byMethod ? undefined : snapshot.moduleLatest) ??
     [...measurement.values()].map(reading => ({ reading, startMs: snapshot.startMs ?? 0, endMs: snapshot.endMs ?? 0 }));
   for (const entry of readings) {
     if (entry.reading.metric === metric) rankings.set(entry.reading.nodeId, entry);
   }
-  const duration = (entry: MethodPeak) => entry.endMs - entry.startMs;
-  const ranked = candidates.filter(node => query || byMethod || rankings.get(node.id)?.reading.value != null).sort((a, b) => {
+  const duration = (entry: WindowReading) => entry.endMs - entry.startMs;
+  const ranked = candidates.sort((a, b) => {
       const left = rankings.get(a.id), right = rankings.get(b.id);
       if (left?.reading.value == null) return right?.reading.value == null ? 0 : 1;
       if (right?.reading.value == null) return -1;
-      if (metric === "calls") {
+      if (byMethod && metric === "calls") {
         if (left.reading.complete !== right.reading.complete) return Number(right.reading.complete) - Number(left.reading.complete);
         if (!left.reading.complete) return right.reading.value - left.reading.value;
       }
       return toRate(right.reading.value, duration(right)) - toRate(left.reading.value, duration(left));
     });
 
-  const focusedId = rank.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.node : undefined;
-  const focused = focusedId && candidates.find(node => node.id === focusedId);
-  const leaders = byMethod || query ? ranked : ranked.slice(0, 8);
-  const visibleRanks = focused && !leaders.includes(focused) ? [...leaders, focused] : leaders;
-  syncButtons(rank, rows, visibleRanks, node => choose(node, false), button => {
+  syncButtons(rank, rows, ranked, node => choose(node, false), button => {
     const entry = rankings.get(button.dataset.node!);
     const rate = displayedRate(entry?.reading, metric, entry ? duration(entry) : 0);
     if (entry?.reading.value == null) return rate;
     const partial = !entry.reading.complete && metric !== "calls" ? ` ${t("(partial)")}` : "";
-    const window = scope !== "current-methods" ? "" : ` · ${t("Window")} ${number(entry.startMs)}–${number(entry.endMs)} ${t("ms")}`;
+    const window = sessionPeaks ? "" : ` · ${t("Window")} ${number(entry.startMs)}–${number(entry.endMs)} ${t("ms")}`;
     return rate + partial + window;
   });
   syncGroups(graph, selected, expanded, choose);
@@ -111,7 +106,8 @@ export function inspect(snapshot: Snapshot, graph: Projection, selected: string 
       ...(row?.value != null && row.complete ? [[t("Entry count"), number(row.value)]] : []),
       [field("Measurement"), method ? methodLabel(method) : t("Unavailable")],
       [field("Quality"), t(quality)],
-      [field("Coverage"), t(row?.value == null ? "Unavailable" : scope)]
+      [field("Coverage"), t(row?.value == null ? "Unavailable" : scope)],
+      ...(row?.value != null ? [[field("Window"), `${number(snapshot.startMs!)}–${number(snapshot.endMs!)} ${t("ms")}`]] : [])
     ];
   }) : [];
   if (picked) stats.push([t("Interval"), interval > 0 ? `${number(interval)} ${t("ms")}` : t("Unavailable")]);

@@ -8,6 +8,30 @@ namespace CodeOrganism.Windows.Tests;
 public class CallProbeTests
 {
     [Fact]
+    public void ProfilerCoverageIsPerMethodAndUsesRuntimeNodeIds()
+    {
+        const long moduleId = 0xa;
+        var version = Guid.NewGuid();
+        var buffer = new CpuBatchBuffer(10_000, profilerCalls: true);
+        buffer.Add(new CallCheckpoint("native", 1, 10_250,
+            [new(1, version, "Fixture", "Idle", 12, true, moduleId),
+                new(2, version, "Fixture", "Inlineable", 10, false, moduleId)]));
+        Assert.NotNull(buffer.Take(11_900, 200));
+        buffer.Add(new CallCheckpoint("native", 2, 10_500,
+            [new(1, version, "Fixture", "Idle", 12, true, moduleId),
+                new(2, version, "Fixture", "Inlineable", 15, false, moduleId),
+                new(3, version, "Fixture", "New", 0, true, moduleId)]));
+        var batch = buffer.Take(12_150, 200)!;
+        Assert.Equal((250L, 500L), (batch.StartMs, batch.EndMs));
+        Assert.Contains(batch.Measurements, row => row.NodeId == "method-a-1" && row.Value == 0 && row.Complete);
+        Assert.Contains(batch.Measurements, row => row.NodeId == "method-a-2" && row.Value == 5 && !row.Complete);
+        Assert.Contains(batch.Measurements, row => row.NodeId == "method-a-3" && row.Value is null && !row.Complete);
+        Assert.Empty(batch.Loss);
+        Assert.Empty(batch.Relationships);
+        Assert.Null(ConnectorMessages.Validate(batch));
+    }
+
+    [Fact]
     public void CountsBaselineAndCheckpointWindowsWithoutOverlappingAcceptedBatches()
     {
         var buffer = new CpuBatchBuffer(10_000, discoverCalls: true);

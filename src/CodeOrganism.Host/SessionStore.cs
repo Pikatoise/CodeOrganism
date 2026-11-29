@@ -16,6 +16,7 @@ public sealed class SessionStore(TimeProvider clock, ConnectorLimits limits)
     private readonly Dictionary<string, GraphNode> nodes = new(StringComparer.Ordinal);
     private readonly HashSet<GraphRelationship> relationships = [];
     private readonly Dictionary<(string NodeId, Metric Metric), MethodPeak> methodPeaks = [];
+    private readonly Dictionary<(string NodeId, Metric Metric), ModuleReading> moduleLatest = [];
     private TaskCompletionSource changed = NewSignal();
     private MapSnapshot? snapshot;
     private RegisteredSession? session;
@@ -42,6 +43,7 @@ public sealed class SessionStore(TimeProvider clock, ConnectorLimits limits)
             nodes.Clear();
             relationships.Clear();
             methodPeaks.Clear();
+            moduleLatest.Clear();
             sourceId = registration.Source.Id;
             requestId = registration.RequestId;
             registrationHash = hash;
@@ -49,7 +51,7 @@ public sealed class SessionStore(TimeProvider clock, ConnectorLimits limits)
             lastSequence = 0;
             session = new(Guid.NewGuid().ToString("N"), limits);
             SetSnapshot(new(session.SessionId, 1, SessionStatus.Connecting, registration.Source,
-                registration.Capabilities, null, null, [], [], [], [], 0, clock.GetUtcNow(), null, []));
+                registration.Capabilities, null, null, [], [], [], [], 0, clock.GetUtcNow(), null, [], []));
             return new(201, Value: session);
         }
     }
@@ -121,6 +123,15 @@ public sealed class SessionStore(TimeProvider clock, ConnectorLimits limits)
 
             var measured = SnapshotStream.WithRollups(nodes.Values, observations, loss);
             var peaksChanged = RememberMethodPeaks(observations, batch.StartMs, batch.EndMs);
+            var moduleReadingsChanged = false;
+            foreach (var reading in measured)
+            {
+                if (reading.Value is null || nodes[reading.NodeId].Kind != NodeKind.Module)
+                    continue;
+
+                moduleLatest[(reading.NodeId, reading.Metric)] = new(reading, batch.StartMs, batch.EndMs);
+                moduleReadingsChanged = true;
+            }
             lastSequence = batch.Sequence;
             lastBatchHash = hash;
             SetSnapshot(current with
@@ -133,6 +144,7 @@ public sealed class SessionStore(TimeProvider clock, ConnectorLimits limits)
                 Relationships = [.. relationships],
                 Measurements = measured,
                 MethodPeaks = peaksChanged ? [.. methodPeaks.Values] : current.MethodPeaks,
+                ModuleLatest = moduleReadingsChanged ? [.. moduleLatest.Values] : current.ModuleLatest,
                 Loss = [.. loss],
                 Gaps = current.Gaps + (hasGap ? 1 : 0),
                 LastUpdate = clock.GetUtcNow()

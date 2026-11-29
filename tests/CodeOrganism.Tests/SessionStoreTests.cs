@@ -97,6 +97,44 @@ public class SessionStoreTests
     }
 
     [Fact]
+    public void RetainsLatestModuleReadingPerMetricAcrossSkippedSnapshots()
+    {
+        var clock = new TestClock();
+        var store = new SessionStore(clock, Limits with { MaxNodes = 32 });
+        var source = Source with { Capabilities = [.. Source.Capabilities, new(Metric.Cpu, "ms", "sampling", Quality.Estimated)] };
+        var session = store.Register(source).Value!.SessionId;
+        var modules = Enumerable.Range(0, 10).Select(i => Module with { Id = $"module-{i}" }).ToArray();
+        var methods = modules.Select(module => Method with { Id = $"{module.Id}-method", ParentId = module.Id }).ToArray();
+        Publish(1, 0, 100, [.. modules, .. methods],
+            [.. methods.Select(method => new Observation(method.Id, Metric.Calls, 2, Quality.Exact, true)),
+                new(methods[0].Id, Metric.Cpu, 10, Quality.Estimated, true)]);
+        var first = store.Read().Snapshot!;
+        Publish(2, 100, 300, [], [new(methods[0].Id, Metric.Calls, null, Quality.Unavailable, false)]);
+        Publish(3, 300, 600, [], [new(methods[1].Id, Metric.Calls, 0, Quality.Exact, true)]);
+
+        var latest = store.Read().Snapshot!;
+        Assert.Equal(first.Version + 2, latest.Version);
+        Assert.Equal(11, latest.ModuleLatest.Length);
+        Assert.Contains(latest.ModuleLatest, item => item.Reading.NodeId == modules[0].Id &&
+            item.Reading.Metric == Metric.Calls && item.Reading.Value == 2 && item.EndMs == 100);
+        Assert.Contains(latest.ModuleLatest, item => item.Reading.NodeId == modules[0].Id &&
+            item.Reading.Metric == Metric.Cpu && item.Reading.Value == 10 && item.EndMs == 100);
+        Assert.Contains(latest.ModuleLatest, item => item.Reading.NodeId == modules[1].Id &&
+            item.Reading is { Metric: Metric.Calls, Value: 0, Complete: true } && item.StartMs == 300 && item.EndMs == 600);
+        Assert.DoesNotContain(latest.Measurements, item => item.NodeId == modules[0].Id);
+        Assert.Equal(first.MethodPeaks, latest.MethodPeaks);
+        store.End(session, new(EndReason.Detached));
+        store.Register(source with { RequestId = "next" });
+        Assert.Empty(store.Read().Snapshot!.ModuleLatest);
+
+        void Publish(long sequence, long start, long end, GraphNode[] nodes, Observation[] readings)
+        {
+            Assert.Equal(202, store.Publish(session, new(sequence, start, end, nodes, [], readings, [])).Status);
+            clock.Advance(100);
+        }
+    }
+
+    [Fact]
     public void RollsUpCoveredMethodsAndReportsTruncation()
     {
         var store = new SessionStore(new TestClock(), Limits);

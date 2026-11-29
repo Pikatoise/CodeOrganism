@@ -35,17 +35,4 @@ A deterministic replay verified an unavailable first boundary, a complete delta,
 
 Run the same `--calls` workload in two warm processes, one with `EnableCallProbes=true` and one with the default build. Enable the allocation and checkpoint providers through EventPipe on both. Send `50000` once per trial, which covers four workers and 802,000 instrumented entries in the prepared build. Use three warmups per process, alternate order across ten pairs, and compare the fixture's reported `elapsedMs`. The measurement covers the workload itself with EventPipe active.
 
-| Pair | Default ms | Prepared ms |
-|---|---:|---:|
-| 1 | 3.02 | 41.48 |
-| 2 | 3.41 | 34.42 |
-| 3 | 17.46 | 38.92 |
-| 4 | 9.38 | 38.07 |
-| 5 | 5.71 | 29.32 |
-| 6 | 3.93 | 37.04 |
-| 7 | 3.80 | 14.29 |
-| 8 | 3.22 | 10.16 |
-| 9 | 3.32 | 10.27 |
-| 10 | 3.74 | 20.25 |
-
-Median paired overhead was **359.48%** in this short, entry-heavy workload. This run qualifies count correctness for the controlled fixture. Treat the measured cost as a constraint on the number and frequency of methods selected for exact counting.
+Median paired overhead was **359.48%** in this short, entry-heavy workload. The controlled fixture verifies count accuracy. Exact mode remains opt-in for selected methods.

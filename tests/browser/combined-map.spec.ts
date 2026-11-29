@@ -1,6 +1,6 @@
 import { expect } from "@playwright/test";
 import { setTimeout as delay } from "node:timers/promises";
-import { lineValue, paths, test } from "./host-fixture";
+import { consoleDll, lineValue, paths, test } from "./host-fixture";
 
 for (const width of [1440, 640]) {
   test(`combined channels, ranking and partial calls at ${width}px`, async ({ page, host, request }) => {
@@ -107,6 +107,83 @@ test("prepared target exposes calls through the first-party connector", async ({
   await page.getByRole("button", { name: "Detach", exact: true }).click();
   await expect(page.locator("#source-status")).toHaveText("Detached", { timeout: 10_000 });
   expect(workload.exitCode).toBeNull();
+});
+
+test("live profiler counts an ordinary console build and detaches", async ({ page, host }) => {
+  test.skip(process.env.CODEORGANISM_TEST_ETW !== "1" || !process.env.CODEORGANISM_TEST_BUNDLE,
+    "Run against the packaged Windows x64 build from an elevated shell.");
+  const workload = host.start(consoleDll, {}, ["--benchmark", "37", "--pipe"]);
+  const pid = await lineValue(workload, line => /"pid":(\d+)/.exec(line)?.[1]);
+  await page.goto(host.url);
+  await page.evaluate(() => {
+    const snapshots: Array<{ sequence: number; measurements: { nodeId: string; metric: string; value: number | null; complete: boolean }[] }> = [];
+    Object.assign(window, { profilerSnapshots: snapshots });
+    const events = new EventSource("/api/view/v1/events");
+    events.addEventListener("snapshot", (event: MessageEvent) => snapshots.push(JSON.parse(event.data)));
+  });
+  await page.getByLabel("Process", { exact: true }).selectOption(pid);
+  const option = page.getByRole("checkbox", { name: "Profile method calls" });
+  await expect(option).not.toBeChecked();
+  await option.check();
+  await page.getByRole("button", { name: "Attach", exact: true }).click();
+  await page.getByRole("button", { name: "Calls", exact: true }).click({ timeout: 15_000 });
+  const run = async () => {
+    const reply = lineValue(workload, line => line.includes('"blocks":37') ? line : undefined);
+    workload.stdin!.write("run\n");
+    await reply;
+  };
+  await run();
+  await page.getByLabel("Ranking view").selectOption("methods");
+  const alpha = page.locator("#cpu-ranking").getByRole("button", { name: /BusyAlpha/ });
+  await alpha.click({ timeout: 10_000 });
+  const id = await alpha.getAttribute("data-node");
+  await page.locator("#details summary").click();
+  const inspector = page.locator("#selection-values");
+  await expect(inspector).toContainText(".NET CoreCLR ReJIT entry counters");
+  await expect(inspector).toContainText("0 calls/s", { timeout: 10_000 });
+  await page.evaluate(() => { (window as any).profilerSnapshots.length = 0; });
+  await run();
+  await expect.poll(() => page.evaluate(id => (window as any).profilerSnapshots.flatMap((snapshot: any) =>
+    snapshot.measurements.filter((row: any) => row.nodeId === id && row.metric === "calls" && row.complete)
+      .map((row: any) => row.value)).reduce((sum: number, value: number) => sum + value, 0), id)).toBe(37);
+  await page.getByRole("button", { name: "Detach", exact: true }).click();
+  await expect(page.locator("#source-status")).toHaveText("Detached", { timeout: 10_000 });
+  await run();
+  expect(workload.exitCode).toBeNull();
+
+  // ReJIT with inliners can leave the CLR profiler loaded. A second opt-in must
+  // either work or keep ordinary telemetry live with an actionable reason.
+  await page.getByRole("button", { name: "Attach", exact: true }).click();
+  await expect(page.locator("#source-status")).toContainText("Live", { timeout: 15_000 });
+  await expect(page.getByRole("button", { name: "Allocations", exact: true })).toBeEnabled();
+  const calls = page.getByRole("button", { name: "Calls", exact: true });
+  if (await calls.isDisabled()) {
+    await expect(page.locator("#control-message")).toContainText("Check .NET diagnostics permissions");
+    await expect(calls).toHaveAttribute("title", /whether a profiler is already active/);
+  }
+  await page.getByRole("button", { name: "Detach", exact: true }).click();
+  await expect(page.locator("#source-status")).toHaveText("Detached", { timeout: 10_000 });
+  await run();
+});
+
+test("live profiler shows Calls and Combined for ordinary ASP.NET Core", async ({ page, host }) => {
+  test.skip(process.env.CODEORGANISM_TEST_ETW !== "1" || !process.env.CODEORGANISM_TEST_BUNDLE,
+    "Run against the packaged Windows x64 build from an elevated shell.");
+  const workload = host.start("samples/Workload.Web/bin/Release/net10.0/Workload.Web.dll");
+  const url = await lineValue(workload, line => /Now listening on: (http:\/\/127\.0\.0\.1:\d+)/.exec(line)?.[1]);
+  await page.goto(host.url);
+  await page.getByLabel("Process", { exact: true }).selectOption(String(workload.pid));
+  await page.getByRole("checkbox", { name: "Profile method calls" }).check();
+  await page.getByRole("button", { name: "Attach", exact: true }).click();
+  await page.getByRole("button", { name: "Calls", exact: true }).click({ timeout: 15_000 });
+  await page.getByLabel("Ranking view").selectOption("methods");
+  await expect(page.locator("#cpu-ranking").getByRole("button", { name: /BusyAlpha/ }))
+    .toContainText(/[1-9][\d,]*(?:\.\d+)? calls\/s/, { timeout: 12_000 });
+  await page.getByRole("button", { name: "Combined", exact: true }).click();
+  await expect(page.locator("#metric-legend")).toContainText("Glow:");
+  await page.getByRole("button", { name: "Detach", exact: true }).click();
+  await expect(page.locator("#source-status")).toHaveText("Detached", { timeout: 10_000 });
+  expect((await fetch(url + "/cpu-phase")).ok).toBe(true);
 });
 
 test("repeating call demo supplies entries without terminal input", async ({ page, host }) => {

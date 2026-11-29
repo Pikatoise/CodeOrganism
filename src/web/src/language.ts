@@ -30,6 +30,13 @@ const russian: Record<string, string> = {
   "CPU": "ЦП",
   "Allocations": "Память",
   "Calls": "Вызовы",
+  "Profile method calls": "Профилировать вызовы методов",
+  ".NET CoreCLR ReJIT entry counters": "Счётчики входов .NET CoreCLR ReJIT",
+  "Call profiling requires a bundle containing the native profiler.": "Для профилирования вызовов нужна сборка с нативным профилировщиком.",
+  "The call profiler did not start in time. CPU and allocations can still be collected.": "Профилировщик вызовов не запустился вовремя. Сбор данных ЦП и выделения памяти доступен.",
+  "The call profiler could not start. CPU and allocations can still be collected.": "Профилировщик вызовов не запустился. Сбор данных ЦП и выделения памяти доступен.",
+  "Call profiling could not attach. Check .NET diagnostics permissions and whether a profiler is already active.": "Не удалось подключить профилировщик вызовов. Проверь права на диагностику .NET и наличие другого подключённого профилировщика.",
+  "This source does not provide call counts. Enable call profiling when attaching to a supported .NET process.": "Источник не передаёт число вызовов. Включи профилирование вызовов при подключении к поддерживаемому процессу .NET.",
   "Combined": "Вместе",
   "Combined activity": "Все метрики",
   "Combined view requires at least two metrics.": "Для этого режима нужны хотя бы две метрики.",
@@ -50,6 +57,7 @@ const russian: Record<string, string> = {
   "Line: observed stack link": "Линия: связь в стеке вызовов",
   "Map inspection": "Данные карты",
   "Top modules": "Топ модулей",
+  "Last available reading": "Последнее доступное измерение",
   "Window": "Интервал",
   "Top methods": "Топ методов",
   "Ranking view": "Вид рейтинга",
@@ -164,7 +172,7 @@ export const number = (value: number) => numbers[isRussian() ? "ru" : "en"].form
 export function localizeMarkup() {
   const staticText = [...document.querySelectorAll(
     "#settings-title, .settings-fields label, .settings-fields p, #graphics-quality option, #theme option, " +
-    ".attach label, #attach, #detach, #map-title, .metrics button, #reset-view, #collapse-all, " +
+    ".attach label:not(.call-profiling), .call-profiling span, #attach, #detach, #map-title, .metrics button, #reset-view, #collapse-all, " +
     "#metric-caption, #metric-legend, #branch-legend, #map-empty, #attach-progress span:last-child, #save-snapshot, " +
     "#ranking-title, .ranking-scope label, #ranking-scope option, #ranking-control label, #rank-metric, " +
     ".ranking-filter label, #rank-no-matches, #history-label, " +

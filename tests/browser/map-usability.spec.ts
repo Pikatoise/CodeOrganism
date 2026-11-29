@@ -120,6 +120,37 @@ const draw = (page: Page) => page.evaluate(() => (window as any).mapDraw as {
   points: { x: number; y: number }[]; hovered: boolean; neighborhood: boolean; selectedBranch: boolean; active: number; curves: number[][];
 });
 
+test("module ranking keeps all admitted modules and their original windows", async ({ page, host }) => {
+  await installStream(page);
+  await page.goto(host.url);
+  const fixture = Array.from({ length: 11 }, (_, i) => ({
+    id: `module-${i}`, kind: "module", label: `Module ${i}`, library: i === 9 ? "third-party" : undefined
+  }));
+  const reading = (i: number, value: number, startMs: number, endMs: number, metric = "cpu") => ({
+    reading: { nodeId: fixture[i].id, metric, value, quality: metric === "cpu" ? "estimated" : "exact", complete: true },
+    startMs, endMs
+  });
+  const initial = fixture.slice(0, 10).map((_, i) => reading(i, i + 1, 0, 1000));
+  const rank = page.locator("#cpu-ranking");
+  const library = rank.locator('[data-node="module-9"]');
+  await update(page, 1, { nodes: fixture, relationships: [], moduleLatest: initial, measurements: [] });
+  await expect(rank.locator("button")).toHaveCount(11);
+  await expect(rank.locator('[data-node="module-10"]')).toContainText("Unavailable");
+  await expect(rank.locator('[data-node="@view:libraries"]')).toHaveCount(0);
+  await library.click();
+  await expect(page.locator("#selection-name")).toContainText("Module 9");
+  await page.evaluate(() => (window as any).dropStream());
+  await update(page, 4, { nodes: fixture, relationships: [], measurements: [],
+    moduleLatest: [...initial.slice(0, 9), reading(9, 0, 3000, 4000), reading(9, 6, 1000, 3000, "calls")] });
+  await expect(library).toContainText("0 ms/s");
+  await expect(library).toContainText(/Window 3,?000–4,?000 ms/);
+  await expect(rank.locator('[data-node="module-8"]')).toContainText(/Window 0–1,?000 ms/);
+  await page.getByRole("button", { name: "Calls", exact: true }).click();
+  await expect(library).toContainText("3 calls/s");
+  await update(page, 1, { sessionId: "replacement", nodes: [], relationships: [], moduleLatest: [], measurements: [] });
+  await expect(rank.locator("button")).toHaveCount(0);
+});
+
 test("ranking filters names and a paused snapshot preserves its displayed window", async ({ page, host }) => {
   await installStream(page);
   await page.goto(host.url);
@@ -205,6 +236,15 @@ for (const width of [1440, 640]) {
     await expect(toggle).toHaveAccessibleName("Exit fullscreen map");
     const cards = page.locator("#fullscreen-panels > .inspector > .inspection-panel");
     await expect(cards).toHaveCount(3);
+    const heading = cards.locator("#ranking-panel summary");
+    await expect(heading).toHaveCSS("user-select", "none");
+    await expect(zoom).toHaveCSS("user-select", "text");
+    const headingBox = (await heading.boundingBox())!;
+    await page.mouse.move(headingBox.x + 16, headingBox.y + 18);
+    await page.mouse.down();
+    await page.mouse.move(headingBox.x + 100, headingBox.y - 6, { steps: 8 });
+    await page.mouse.up();
+    expect(await page.evaluate(() => getSelection()?.toString())).toBe("");
     if (process.env.CODEORGANISM_MAP_CAPTURES) {
       await page.screenshot({ path: resolve(process.env.CODEORGANISM_MAP_CAPTURES, `fullscreen-${width}.png`) });
     }

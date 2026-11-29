@@ -88,9 +88,16 @@ public static class AttachSession
             using var client = new ConnectorClient(new Uri(request.Origin), request.ProducerToken);
             WriteStatus(new("connecting", Pid: target.Id));
             var started = target.StartTime.ToUniversalTime();
+            var profiling = request.Target.ProfileCalls
+                ? await ProfilerCallCollector.AttachAsync(target, started, stop.Token)
+                : (Collector: null, Reason: null);
+            await using var profiler = profiling.Collector;
+            if (profiling.Reason is { } callsReason)
+                WriteStatus(new("connecting", Pid: target.Id, CallsReason: callsReason));
             var result = await ObservationPublisher.RunAsync(client, target.Id, started, stop.Token,
-                (cadence, publish, active) => EtwWorker.CollectAsync(target.Id, started, cadence, publish, active),
-                includeAllocations: true);
+                (cadence, publish, active) => EtwWorker.CollectAsync(target.Id, started, cadence, publish, active,
+                    profilerNonce: profiler?.Nonce),
+                includeAllocations: true, callMeasurementMethod: profiler is null ? null : ProfilerCallCollector.MeasurementMethod);
             status = result.TargetExited
                 ? new("exited", "The selected process exited.", target.Id)
                 : new("detached", "Collection stopped. The target was left running.", target.Id);

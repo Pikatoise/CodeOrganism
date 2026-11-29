@@ -6,7 +6,7 @@
 
 | Method and path | Request and response |
 |---|---|
-| `POST /api/connector/v1/sessions` | Register via `requestId`, `version` (integer 1), `source` and `capabilities`. Returns 201 with `sessionId` and `limits`. Same-ID retry with the same payload returns the same result while the session exists. |
+| `POST /api/connector/v1/sessions` | Register via `requestId`, `version` (integer 1), `source` and `capabilities`. Returns 201 with `sessionId` and `limits`. Retrying with the same source ID, request ID and payload returns the same result while the session exists. Reusing the same source and request IDs with a changed payload returns 409 `registration-conflict`. |
 | `POST /api/connector/v1/sessions/{sessionId}/batches` | Send one topology and measurement interval. Returns 202 after validating and atomically admitting the batch. |
 | `POST /api/connector/v1/sessions/{sessionId}/end` | End with a typed reason (`detached`, `target-exited`, `producer-error`). Repeated end is idempotent. |
 

@@ -7,6 +7,10 @@ using Microsoft.Diagnostics.Tracing;
 
 namespace CodeOrganism.Connector.DotNet;
 
+internal sealed record CallReading(long MethodId, Guid ModuleVersion, string ModuleName, string MethodName,
+    long Count, bool Complete, long? RuntimeModuleId = null);
+internal sealed record CallCheckpoint(string SourceId, long Sequence, long TimestampMs, CallReading[] Entries);
+
 public static class CallCollector
 {
     public const string MeasurementMethod = "dotnet-eventpipe-entry-checkpoints";
@@ -37,20 +41,24 @@ public static class CallCollector
             accept(checkpoint);
     }
 
-    internal static IEnumerable<EntryCounters.CheckpointEntry> Deltas(EntryCounters.Checkpoint? baseline,
-        EntryCounters.Checkpoint? current)
+    internal static CallCheckpoint FromProbe(EntryCounters.Checkpoint probe) =>
+        new(probe.SourceId, probe.Sequence, probe.TimestampMs, [.. probe.Entries.Select(entry => new CallReading(
+            entry.MethodId, entry.ModuleId, entry.ModuleName, entry.MethodName, entry.Count, Complete: true))]);
+
+    internal static IEnumerable<CallReading> Deltas(CallCheckpoint? baseline, CallCheckpoint? current)
     {
         if (baseline is null || current is null) yield break;
 
         var previous = baseline.Entries.ToDictionary(x => x.MethodId);
         foreach (var entry in current.Entries)
         {
-            if (!previous.TryGetValue(entry.MethodId, out var before) || entry.ModuleId != before.ModuleId ||
+            if (!previous.TryGetValue(entry.MethodId, out var before) || entry.ModuleVersion != before.ModuleVersion ||
+                entry.RuntimeModuleId != before.RuntimeModuleId ||
                 entry.MethodName != before.MethodName || entry.Count < before.Count)
                 continue;
 
             var delta = entry.Count - before.Count;
-            if (delta <= ConnectorMaxCount) yield return entry with { Count = delta };
+            if (delta <= ConnectorMaxCount) yield return entry with { Count = delta, Complete = before.Complete && entry.Complete };
         }
     }
 

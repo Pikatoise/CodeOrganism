@@ -53,6 +53,7 @@ export function methodLabel(value: string) {
     case "windows-etw-on-cpu-sampling": return t("Windows ETW CPU sampling");
     case "dotnet-eventpipe-allocation-ticks": return t(".NET EventPipe allocation ticks");
     case "dotnet-eventpipe-entry-checkpoints": return t(".NET entry checkpoints");
+    case "dotnet-coreclr-rejit-entry-checkpoints": return t(".NET CoreCLR ReJIT entry counters");
     default: return value;
   }
 }

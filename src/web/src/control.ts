@@ -1,12 +1,13 @@
 import { t } from "./language";
 
-export type ControlStatus = { state: string; reason?: string | null; pid?: number };
+export type ControlStatus = { state: string; reason?: string | null; pid?: number; callsReason?: string | null };
 type Target = { pid: number; name: string; startedUtc: string };
 
 export function connectControls(onStatus: (status: ControlStatus) => void,
   onAttach: (pid: number) => void, onAttachFailure: () => void) {
   const picker = document.querySelector<HTMLSelectElement>("#process")!;
   const pid = document.querySelector<HTMLInputElement>("#pid")!;
+  const profileCalls = document.querySelector<HTMLInputElement>("#profile-calls")!;
   const form = document.querySelector<HTMLFormElement>("#attach-form")!;
   const attach = document.querySelector<HTMLButtonElement>("#attach")!;
   const detach = document.querySelector<HTMLButtonElement>("#detach")!;
@@ -22,6 +23,7 @@ export function connectControls(onStatus: (status: ControlStatus) => void,
   let messageText = "";
   let processesLoaded = false;
   let revision = 0;
+  let profilerAvailable = false;
 
   function showMessage(text: string) {
     messageText = text;
@@ -38,13 +40,15 @@ export function connectControls(onStatus: (status: ControlStatus) => void,
     try {
       const result = await fetch("/api/view/v1/control", { cache: "no-store" });
       if (!result.ok) throw new Error("Local process controls are unavailable.");
-      const info = await result.json() as { csrf: string; status: ControlStatus };
+      const info = await result.json() as { csrf: string; status: ControlStatus; profilerAvailable?: boolean };
       if (requestedAt !== revision) return;
       csrf = info.csrf;
+      profilerAvailable = info.profilerAvailable === true;
       active = ["connecting", "connected", "detaching"].includes(info.status.state);
       onStatus(info.status);
-      const signature = `${info.status.state}:${info.status.reason ?? ""}`;
-      if (signature !== previousStatus) showMessage(info.status.reason ?? "");
+      const reason = info.status.reason ?? info.status.callsReason ?? "";
+      const signature = `${info.status.state}:${reason}`;
+      if (signature !== previousStatus) showMessage(reason);
       previousStatus = signature;
       updateButtons();
     } catch {
@@ -77,7 +81,7 @@ export function connectControls(onStatus: (status: ControlStatus) => void,
     }
   }
 
-  async function mutate(action: "attach" | "detach", body: { pid?: number; startedUtc?: string }) {
+  async function mutate(action: "attach" | "detach", body: { pid?: number; startedUtc?: string; profileCalls?: boolean }) {
     if (pending) return;
     pending = true;
     revision++;
@@ -107,6 +111,8 @@ export function connectControls(onStatus: (status: ControlStatus) => void,
     detach.disabled = pending || !csrf || !(active || external);
     refresh.disabled = pending || listing;
     refresh.setAttribute("aria-busy", String(listing));
+    profileCalls.disabled = active || external || pending || !profilerAvailable;
+    profileCalls.closest("label")!.title = profilerAvailable ? "" : t("Call profiling requires a bundle containing the native profiler.");
   }
 
   form.addEventListener("submit", event => {
@@ -114,8 +120,9 @@ export function connectControls(onStatus: (status: ControlStatus) => void,
     if (attach.disabled) return;
     const target = targets.find(item => item.pid === Number(picker.value));
     const requested = Number(pid.value);
-    if (Number.isSafeInteger(requested) && requested > 0) void mutate("attach", { pid: requested });
-    else if (target) void mutate("attach", { pid: target.pid, startedUtc: target.startedUtc });
+    const options = profilerAvailable && profileCalls.checked ? { profileCalls: true } : {};
+    if (Number.isSafeInteger(requested) && requested > 0) void mutate("attach", { pid: requested, ...options });
+    else if (target) void mutate("attach", { pid: target.pid, startedUtc: target.startedUtc, ...options });
   });
   detach.addEventListener("click", () => { void mutate("detach", {}); });
   refresh.addEventListener("click", () => { void discover(); });
@@ -128,6 +135,7 @@ export function connectControls(onStatus: (status: ControlStatus) => void,
     localize() {
       showTargets();
       showMessage(messageText);
+      updateButtons();
     },
     externalLive(value: boolean) {
       external = value;

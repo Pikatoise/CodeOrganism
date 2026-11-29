@@ -13,6 +13,9 @@ internal sealed class FirstPartyConnector(string? executable, string producerTok
     private LocalAttachStatus status = new("idle");
     private CancellationTokenSource? active;
 
+    public bool ProfilerAvailable => OperatingSystem.IsWindows() && executable is not null &&
+        File.Exists(Path.Combine(Path.GetDirectoryName(executable) ?? "", "CodeOrganism.Profiler.dll"));
+
     public LocalAttachStatus Status
     {
         get
@@ -96,8 +99,16 @@ internal sealed class FirstPartyConnector(string? executable, string producerTok
                 while (await process.StandardOutput.ReadLineAsync(run.Token) is { } line)
                 {
                     var report = JsonSerializer.Deserialize<LocalAttachStatus>(line, ConnectorMessages.Json);
-                    if (report is not null && report.State != "connecting")
+                    if (report is null) continue;
+                    if (report.State != "connecting")
                         final = report with { Pid = request.Target.Pid };
+                    else if (report.CallsReason is not null)
+                    {
+                        lock (gate)
+                        {
+                            if (status.State == "connecting") status = status with { CallsReason = report.CallsReason };
+                        }
+                    }
                 }
                 await process.WaitForExitAsync(run.Token);
             }
@@ -202,7 +213,7 @@ internal sealed class LocalViewControl(FirstPartyConnector connector)
             {
                 HttpOnly = true, SameSite = SameSiteMode.Strict, Path = "/api/view/v1", IsEssential = true
             });
-            return Results.Json(new { csrf, status = connector.Status }, ConnectorMessages.Json);
+            return Results.Json(new { csrf, status = connector.Status, profilerAvailable = connector.ProfilerAvailable }, ConnectorMessages.Json);
         });
 
         view.MapGet("/processes", async (HttpContext context) =>

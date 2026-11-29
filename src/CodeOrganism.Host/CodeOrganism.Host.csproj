@@ -16,9 +16,18 @@
       <WebProject>$(MSBuildProjectDirectory)/../web</WebProject>
       <ConnectorProject>$(MSBuildProjectDirectory)/../CodeOrganism.Connector.DotNet</ConnectorProject>
       <ConnectorPublish>$(MSBuildProjectDirectory)/obj/$(Configuration)/connector-win-x64</ConnectorPublish>
+      <ProfilerProject>$(MSBuildProjectDirectory)/../CodeOrganism.Profiler</ProfilerProject>
+      <VsWhere>$(MSBuildProgramFiles32)/Microsoft Visual Studio/Installer/vswhere.exe</VsWhere>
       <RepositoryRoot>$(MSBuildProjectDirectory)/../..</RepositoryRoot>
     </PropertyGroup>
 
+    <Error Condition="!Exists('$(VsWhere)')" Text="Install Visual Studio or Build Tools with Desktop development with C++ to publish the Windows x64 profiler." />
+    <Exec Command="&quot;$(VsWhere)&quot; -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -find MSBuild\Current\Bin\amd64\MSBuild.exe"
+          ConsoleToMSBuild="true" StandardOutputImportance="Low">
+      <Output TaskParameter="ConsoleOutput" PropertyName="NativeMSBuild" />
+    </Exec>
+    <Error Condition="'$(NativeMSBuild)' == ''" Text="Install the x64 Visual C++ toolset to publish the Windows x64 profiler." />
+    <Exec Command="&quot;$(NativeMSBuild)&quot; &quot;$(ProfilerProject)/CodeOrganism.Profiler.vcxproj&quot; /p:Configuration=$(Configuration) /p:Platform=x64 /v:minimal" />
     <Exec WorkingDirectory="$(WebProject)" Command="npm.cmd ci --no-audit --no-fund" />
     <Exec WorkingDirectory="$(WebProject)" Command="npm.cmd run build" />
     <Exec Command="dotnet publish &quot;$(ConnectorProject)/CodeOrganism.Connector.DotNet.csproj&quot; -c $(Configuration) -r win-x64 --self-contained false -o &quot;$(ConnectorPublish)&quot;" />
@@ -31,6 +40,9 @@
                              CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
       <ResolvedFileToPublish Include="@(PublishedConnector)" RelativePath="connector/%(PublishedConnector.Filename)%(PublishedConnector.Extension)"
                              CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
+      <ResolvedFileToPublish Include="$(ProfilerProject)/bin/$(Configuration)/CodeOrganism.Profiler.dll"
+                             RelativePath="connector/CodeOrganism.Profiler.dll" CopyToPublishDirectory="PreserveNewest"
+                             ExcludeFromSingleFile="true" />
       <ResolvedFileToPublish Include="$(ConnectorPublish)/amd64/KernelTraceControl.dll" RelativePath="connector/amd64/KernelTraceControl.dll"
                              CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
       <ResolvedFileToPublish Include="$(RepositoryRoot)/LICENSE" RelativePath="LICENSE" CopyToPublishDirectory="PreserveNewest" />

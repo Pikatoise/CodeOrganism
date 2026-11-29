@@ -163,6 +163,8 @@ main { display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; padding:
 #refresh-processes[aria-busy="true"] span { animation: attach-spin 850ms linear infinite; }
 .attach label { font-size: 11px; }
 .attach input { width: 86px; }
+.attach .call-profiling { display: flex; align-items: center; gap: 4px; align-self: center; }
+.attach .call-profiling input { width: auto; }
 .attach p { width: 100%; block-size: 2.75em; line-height: 1.35; overflow: auto; overflow-wrap: anywhere; font-size: 12px; }
 button, select, input { min-height: 34px; font: inherit; color: inherit; border: 1px solid var(--control-border); background: var(--control); padding: 6px 9px; border-radius: 7px; }
 button { cursor: pointer; }
@@ -196,7 +198,9 @@ button:disabled { color: var(--disabled); opacity: .65; cursor: default; }
 .metrics { display: flex; flex-wrap: wrap; gap: 4px; margin-right: 6px; }
 .metrics button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent-border); }
 .map { position: relative; min-height: 400px; height: min(61vh, 780px); background: radial-gradient(ellipse, var(--map-center), var(--map-edge) 78%); }
-.map-area:fullscreen { background: var(--panel); }
+.map-area:fullscreen { background: var(--panel); user-select: none; }
+.map-area:fullscreen :is(input, textarea, [contenteditable=""], [contenteditable="true"],
+  [contenteditable="plaintext-only"]) { user-select: text; }
 .map-area:fullscreen #map-content { height: 100%; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; }
 .map-area:fullscreen .map { height: auto; min-height: 0; }
 #fullscreen-map { position: absolute; right: 12px; bottom: 12px; inline-size: 36px; block-size: 36px;
