@@ -22,7 +22,19 @@ The last recorded dense-map benchmark also found that software rendering at 1440
 ## Follow-up candidates
 
 1. Add a bounded history of recent windows and a scrubber. Define the memory budget and show gaps before offering range selection.
-2. Open saved snapshots and compare matching windows. Define cross-session node identity and comparable metric quality first.
+2. Explore comparisons across sessions once connectors expose a stable method identity across runs. The command below covers windows from one session.
 3. Add a selected-node caller and callee list if the canvas becomes hard to navigate on dense graphs. Keep sampled stack adjacency and instrumented call relationships labeled by evidence.
 4. Profile pan and zoom on the dense fixture before changing the renderer. Check whether reducing redraw work brings software rendering and High-quality wheel input within the existing budgets.
 5. Add optional timed capture if users need repeatable profiling windows. Measure collector overhead and define what to persist before recording full sessions.
+
+## Comparing saved windows
+
+The export already contains method IDs, window boundaries, and measurement quality. The live ranking shows one window or a session peak. Neither answers which methods changed most between two saved windows. This session prioritized that question because exported windows can be compared offline without retaining additional graphs in the browser or changing the connector contract.
+
+dotTrace displays signed differences and asks users to select the same scope in both snapshots. pprof subtracts compatible profiles and reports both increases and decreases. CodeOrganism can use these ideas at method scope. Its windows can have different durations, so each reading needs to be converted to a per-second rate before subtraction. [dotTrace snapshot comparison](https://www.jetbrains.com/help/profiler/Comparison.html) · [pprof profile comparison](https://github.com/google/pprof/blob/main/doc/README.md#comparing-profiles)
+
+- [x] Read two version 1 exports locally with Node.js and match method IDs within a session. Use the current window measurements in each file.
+- [x] Rank signed differences by magnitude. Include units, quality, interval bounds, loss markers, and the number of methods omitted from comparison.
+- [x] Exercise the full path from connector batches through browser downloads to the command. Use unequal window durations and include missing and partial readings.
+
+For the next session, a bounded window history would reduce the need to save the baseline before a spike. Measure memory usage with the dense fixture first. A cross-session comparison has a separate prerequisite: a connector must distinguish overloaded methods and builds even when display names match.

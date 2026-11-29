@@ -59,6 +59,14 @@ Choose **Methods in this window** to rank methods by the readings on the map. Us
 
 Select **Save snapshot** to download the displayed window as JSON, including the source, topology, measurement quality, and session peaks. Pause the map first to save a particular window. The browser creates the file locally. Treat it as diagnostic data if it contains private module or method names.
 
+To compare two windows, save a baseline, resume collection, then save the window you want to investigate. From the repository root, pass both files to the comparison tool in that order.
+
+```powershell
+node tools/compare-snapshots.mjs baseline.json current.json cpu
+```
+
+Choose `cpu` (default), `allocation`, or `calls`. The tool lists up to 20 methods with the largest absolute change in rate. A positive delta means the rate rose. Both snapshots must come from the same session. The report includes each window's loss markers and counts methods skipped for missing readings, partial coverage, or different measurement quality.
+
 ## How it works
 
 ```mermaid
