@@ -1,4 +1,5 @@
 import "./style.css";
+import { WindowHistory } from "./window-history";
 import { RuntimeMap, zoomStep } from "./graph/map";
 import { isLibrary, StableLayout, type GraphNode, type Snapshot } from "./graph/layout";
 import { inspect, type RankingScope } from "./inspector";
@@ -12,6 +13,9 @@ import { connectFullscreenPanels } from "./fullscreen-panels";
 const status = document.querySelector<HTMLElement>("#source-status")!;
 const empty = document.querySelector<HTMLElement>("#map-empty")!;
 const pauseButton = document.querySelector<HTMLButtonElement>("#pause")!;
+const history = new WindowHistory();
+const historyControl = document.querySelector<HTMLLabelElement>("#history-control")!;
+const historyWindow = document.querySelector<HTMLSelectElement>("#history-window")!;
 const saveSnapshotButton = document.querySelector<HTMLButtonElement>("#save-snapshot")!;
 const collapseAll = document.querySelector<HTMLButtonElement>("#collapse-all")!;
 const buttons = {
@@ -78,6 +82,8 @@ stream.addEventListener("snapshot", (event: MessageEvent<string>) => {
   const snapshot = JSON.parse(event.data) as Snapshot;
   if (latest?.sessionId === snapshot.sessionId && latest.version > snapshot.version) return;
   latest = snapshot;
+  history.record(snapshot, event.data);
+  if (paused) updateHistory();
   online = true;
   controls.externalLive(snapshot.state === "live" || snapshot.state === "connecting");
   const requestedSource = attaching && snapshot.sessionId !== attaching.previousSession &&
@@ -85,6 +91,7 @@ stream.addEventListener("snapshot", (event: MessageEvent<string>) => {
   if (requestedSource && snapshot.state === "live" && paused) {
     paused = false;
     pauseButton.textContent = t("Pause");
+    historyControl.hidden = true;
     map.pause(false);
   }
   if (!paused && requestedSource) apply(snapshot);
@@ -103,10 +110,34 @@ pauseButton.addEventListener("click", () => {
   paused = !paused;
   map.pause(paused);
   pauseButton.textContent = t(paused ? "Resume" : "Pause");
+  updateHistory();
   if (!paused && latest) {
-    if (displayed?.version !== latest.version || displayed.sessionId !== latest.sessionId) apply(latest);
+    if (displayed?.version !== latest.version || displayed.sessionId !== latest.sessionId) apply(latest, true);
     else render();
   }
+});
+function updateHistory() {
+  historyControl.hidden = !paused || displayed?.startMs == null || displayed.endMs == null ||
+    displayed.sessionId !== history.sessionId;
+  if (historyControl.hidden || displayed?.startMs == null || displayed.endMs == null) return;
+  const windows = history.windows.map(({ start, end, gap }) => ({ start, end, gap }));
+  if (!windows.some(window => window.start === displayed!.startMs)) {
+    windows.push({ start: displayed.startMs, end: displayed.endMs,
+      gap: displayed.loss.some(item => item.kind === "source-gap") });
+    windows.sort((a, b) => a.start - b.start);
+  }
+  historyWindow.replaceChildren(...windows.map(({ start, end, gap }, index) => {
+    const skipped = index > 0 && windows[index - 1].end < start;
+    const hint = gap || skipped ? " · " + t("Gap before window") : "";
+    return new Option(`${start}–${end} ${t("ms")}${hint}`, String(start));
+  }));
+  historyWindow.value = String(displayed.startMs);
+}
+historyWindow.addEventListener("change", () => {
+  const entry = history.windows.find(item => item.start === Number(historyWindow.value));
+  if (!paused || !entry || displayed?.sessionId !== history.sessionId) return;
+  apply(JSON.parse(entry.json) as Snapshot, true);
+  updateHistory();
 });
 saveSnapshotButton.addEventListener("click", () => {
   if (!displayed?.nodes.length) return;
@@ -161,6 +192,7 @@ connectSettings((quality, languageChanged) => {
   map.configure(quality);
   if (languageChanged) {
     fullscreen.localize();
+    updateHistory();
     pauseButton.textContent = t(paused ? "Resume" : "Pause");
     controls.localize();
     updateStatus();
@@ -184,13 +216,13 @@ function choose(node: GraphNode, toggle: boolean, center = true) {
   if (!toggle && center) map.focus(node.id);
 }
 
-function apply(snapshot: Snapshot) {
+function apply(snapshot: Snapshot, replay = false) {
   if (displayed?.sessionId !== snapshot.sessionId) {
     selected = undefined;
     expanded.clear();
   }
   displayed = snapshot;
-  map.update(snapshot);
+  map.update(snapshot, replay);
   render();
 }
 

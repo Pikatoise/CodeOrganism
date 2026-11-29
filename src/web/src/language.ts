@@ -41,6 +41,8 @@ const russian: Record<string, string> = {
   "Reset view": "Сбросить вид",
   "Collapse all": "Свернуть всё",
   "Pause": "Пауза",
+  "Recent windows": "Последние интервалы",
+  "Gap before window": "Пропуск перед интервалом",
   "Resume": "Продолжить",
   "Save snapshot": "Сохранить снимок",
   "Runtime map. Use arrow keys to pan and plus or minus to zoom.": "Карта выполнения. Используй стрелки для перемещения, плюс и минус для масштаба.",
@@ -165,7 +167,7 @@ export function localizeMarkup() {
     ".attach label, #attach, #detach, #map-title, .metrics button, #reset-view, #collapse-all, " +
     "#metric-caption, #metric-legend, #branch-legend, #map-empty, #attach-progress span:last-child, #save-snapshot, " +
     "#ranking-title, .ranking-scope label, #ranking-scope option, #ranking-control label, #rank-metric, " +
-    ".ranking-filter label, #rank-no-matches, " +
+    ".ranking-filter label, #rank-no-matches, #history-label, " +
     "#inspector-title, #selection-name, #groups-title"
   )].map(element => [element, element.textContent ?? ""] as const);
   const labels = [...document.querySelectorAll("[aria-label]")]

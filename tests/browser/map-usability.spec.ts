@@ -86,6 +86,36 @@ function update(page: Page, version: number, extra: object = {}) {
   });
 }
 
+test("recent windows preserve gaps, export the selection and reset across sessions", async ({ page, host }) => {
+  await installStream(page);
+  await page.goto(host.url);
+  await update(page, 1);
+  await update(page, 3);
+  await page.getByRole("button", { name: "Pause" }).click();
+  const history = page.getByRole("combobox", { name: "Recent windows", exact: true });
+  await expect(history.locator("option")).toHaveCount(2);
+  await expect(history.locator("option").last()).toContainText("Gap before window");
+  await history.selectOption("0");
+  await update(page, 4);
+  await update(page, 4);
+  await expect(history.locator("option")).toHaveCount(3);
+  await expect(history).toHaveValue("0");
+  const downloading = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Save snapshot" }).click();
+  const download = await downloading;
+  expect(JSON.parse(await readFile(await download.path(), "utf8")).snapshot).toMatchObject({
+    version: 1, startMs: 0, endMs: 1000
+  });
+  await page.getByRole("button", { name: "Resume" }).click();
+  await page.getByRole("button", { name: "Pause" }).click();
+  await expect(history).toHaveValue("3000");
+  await update(page, 1, { sessionId: "new" });
+  await expect(history).toBeHidden();
+  await page.getByRole("button", { name: "Resume" }).click();
+  await page.getByRole("button", { name: "Pause" }).click();
+  await expect(history.locator("option")).toHaveCount(1);
+});
+
 const draw = (page: Page) => page.evaluate(() => (window as any).mapDraw as {
   points: { x: number; y: number }[]; hovered: boolean; neighborhood: boolean; selectedBranch: boolean; active: number; curves: number[][];
 });

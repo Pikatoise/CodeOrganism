@@ -1,6 +1,6 @@
 # Runtime map improvement review
 
-CodeOrganism already provides a live topology, three metrics with coverage information, a frozen view, and offline deployment. The most direct gap is the workflow from spotting activity to finding a method and saving the evidence. The live view uses an in-memory snapshot, so earlier intervals cannot be revisited after the displayed snapshot advances.
+At the start of this review, CodeOrganism provided a live topology, three metrics with coverage information, a frozen view, and offline deployment. Investigating a spike required pausing before the next snapshot arrived.
 
 The last recorded dense-map benchmark also found that software rendering at 1440 px missed 10.6% of refreshes in Low quality. With GPU acceleration, High quality exceeded the 50 ms wheel input target at 1440 px. These measurements come from the existing reference run. [Render performance report](../specs/001-live-runtime-map/validation/render-performance.md)
 
@@ -21,7 +21,7 @@ The last recorded dense-map benchmark also found that software rendering at 1440
 
 ## Follow-up candidates
 
-1. Add a bounded history of recent windows and a scrubber. Define the memory budget and show gaps before offering range selection.
+1. Evaluate multi-window summaries if investigations need a longer time range than an individual measurement window. Define how to report partial coverage across that range.
 2. Explore comparisons across sessions once connectors expose a stable method identity across runs. The command below covers windows from one session.
 3. Add a selected-node caller and callee list if the canvas becomes hard to navigate on dense graphs. Keep sampled stack adjacency and instrumented call relationships labeled by evidence.
 4. Profile pan and zoom on the dense fixture before changing the renderer. Check whether reducing redraw work brings software rendering and High-quality wheel input within the existing budgets.
@@ -37,4 +37,12 @@ dotTrace displays signed differences and asks users to select the same scope in 
 - [x] Rank signed differences by magnitude. Include units, quality, interval bounds, loss markers, and the number of methods omitted from comparison.
 - [x] Exercise the full path from connector batches through browser downloads to the command. Use unequal window durations and include missing and partial readings.
 
-For the next session, a bounded window history would reduce the need to save the baseline before a spike. Measure memory usage with the dense fixture first. A cross-session comparison has a separate prerequisite: a connector must distinguish overloaded methods and builds even when display names match.
+## Recent windows
+
+Chrome DevTools lets users select part of a recording and inspect activity in that time range. CodeOrganism's connector already reports explicit measurement intervals. A list of those intervals gives users keyboard navigation and preserves each window's original measurements and loss markers. [Chrome DevTools Performance reference](https://developer.chrome.com/docs/devtools/performance/reference#select)
+
+- [x] Retain received snapshot text under both a byte budget and a window count limit. Parse an older window when selected.
+- [x] Use the existing Pause, Resume, and Save snapshot controls. Show gaps in the list, keep the selected window available after eviction, and clear history when the session changes.
+- [x] Check retention against the dense map fixture and test selection, export, duplicate delivery, and session replacement in the browser.
+
+With 100 consecutive one-second CPU snapshots from the benchmark fixture (262 nodes and 750 relationships), the history retained 38 windows. Their strings accounted for 8,254,734 bytes at two bytes per UTF-16 code unit. The 8 MiB budget covers retained snapshot text. The renderer, current and displayed snapshots, and browser overhead consume additional memory.

@@ -59,7 +59,11 @@ Choose **Methods in this window** to rank methods by the readings on the map. Us
 
 Select **Save snapshot** to download the displayed window as JSON, including the source, topology, measurement quality, and session peaks. Pause the map first to save a particular window. The browser creates the file locally. Treat it as diagnostic data if it contains private module or method names.
 
-To compare two windows, save a baseline, resume collection, then save the window you want to investigate. From the repository root, pass both files to the comparison tool in that order.
+After a spike, select **Pause** and use **Recent windows** to revisit an interval. The map, Inspector, ranking, and **Save snapshot** use the selected window. Collection continues while you browse. **Gap before window** marks a break between received intervals or a gap reported by the source. **Resume** returns to the latest snapshot.
+
+The tab retains up to 60 windows from one session within an 8 MiB budget for snapshot text. Larger windows shorten the history. A single window over budget is available live and while paused. Reloading the page clears the history.
+
+To compare two windows, pause and save each window from the list. From the repository root, pass the baseline first and the window you want to investigate second.
 
 ```powershell
 node tools/compare-snapshots.mjs baseline.json current.json cpu

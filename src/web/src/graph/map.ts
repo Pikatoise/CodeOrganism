@@ -125,17 +125,22 @@ export class RuntimeMap {
     });
   }
 
-  update(snapshot: Snapshot) {
-    if (this.sessionId !== snapshot.sessionId) {
+  update(snapshot: Snapshot, replay = false) {
+    if (replay && this.frozenAt !== undefined) this.frozenAt = performance.now();
+    const sessionChanged = this.sessionId !== snapshot.sessionId;
+    if (sessionChanged) {
       this.sessionId = snapshot.sessionId;
       this.selectedEdge = undefined;
+      this.reset();
+    }
+    if (replay || sessionChanged) {
+      this.schedule();
       for (const metric of metricIds) {
         this.heat[metric].clear();
         this.activeUntil[metric] = 0;
       }
-      this.reset();
     }
-    if (snapshot.state !== "live") return;
+    if (snapshot.state !== "live" && !replay) return;
     const duration = (snapshot.endMs ?? 0) - (snapshot.startMs ?? 0);
     if (duration <= 0) return;
     const now = performance.now();
@@ -150,7 +155,7 @@ export class RuntimeMap {
         const amount = Math.min(1, metricDetails[metric].strength(rate));
         const previous = this.heat[metric].get(measure.nodeId);
         const recent = previous && now - previous.since <= fadeDuration * 2 ? previous : undefined;
-        const spike = rate > 0 && (!recent || recent.rate === 0 ||
+        const spike = !replay && rate > 0 && (!recent || recent.rate === 0 ||
           (rate > recent.baseline * 1.3 && rate > recent.rate * 1.15));
         const baseline = recent ? recent.baseline * .75 + rate * .25 : rate;
         const flash = spike ? { strength: Math.max(.52, amount), since: now } : previous?.flash;
