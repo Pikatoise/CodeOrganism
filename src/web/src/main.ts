@@ -1,7 +1,7 @@
 import "./style.css";
 import { RuntimeMap, zoomStep } from "./graph/map";
 import { isLibrary, StableLayout, type GraphNode, type Snapshot } from "./graph/layout";
-import { inspect } from "./inspector";
+import { inspect, type RankingScope } from "./inspector";
 import { connectControls, type ControlStatus } from "./control";
 import { metricDetails, metricIds, type MapMode, type MetricId } from "./graph/metrics";
 import { transitionText } from "./transition";
@@ -12,6 +12,7 @@ import { connectFullscreenPanels } from "./fullscreen-panels";
 const status = document.querySelector<HTMLElement>("#source-status")!;
 const empty = document.querySelector<HTMLElement>("#map-empty")!;
 const pauseButton = document.querySelector<HTMLButtonElement>("#pause")!;
+const saveSnapshotButton = document.querySelector<HTMLButtonElement>("#save-snapshot")!;
 const collapseAll = document.querySelector<HTMLButtonElement>("#collapse-all")!;
 const buttons = {
   cpu: document.querySelector<HTMLButtonElement>("#metric-cpu")!,
@@ -23,6 +24,7 @@ const rankingControl = document.querySelector<HTMLElement>("#ranking-control")!;
 const rankingMetric = document.querySelector<HTMLSelectElement>("#ranking-metric")!;
 const rankingScope = document.querySelector<HTMLSelectElement>("#ranking-scope")!;
 const rankingTitle = document.querySelector<HTMLElement>("#ranking-title")!;
+const rankFilter = document.querySelector<HTMLInputElement>("#rank-filter")!;
 const metricCaption = document.querySelector<HTMLElement>("#metric-caption")!;
 const metricLegend = document.querySelector<HTMLElement>("#metric-legend")!;
 const mapContent = document.querySelector<HTMLElement>("#map-content")!;
@@ -106,6 +108,18 @@ pauseButton.addEventListener("click", () => {
     else render();
   }
 });
+saveSnapshotButton.addEventListener("click", () => {
+  if (!displayed?.nodes.length) return;
+  const file = new Blob([JSON.stringify({ formatVersion: 1, snapshot: displayed }, null, 2)], {
+    type: "application/json"
+  });
+  const url = URL.createObjectURL(file);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = `codeorganism-snapshot-${displayed.version}.json`;
+  link.click();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1_000);
+});
 document.querySelector("#zoom-in")!.addEventListener("click", () => map.zoomBy(zoomStep));
 document.querySelector("#zoom-out")!.addEventListener("click", () => map.zoomBy(1 / zoomStep));
 document.querySelector("#reset-view")!.addEventListener("click", () => map.reset());
@@ -142,6 +156,7 @@ rankingMetric.addEventListener("change", () => {
   render();
 });
 rankingScope.addEventListener("change", render);
+rankFilter.addEventListener("input", render);
 connectSettings((quality, languageChanged) => {
   map.configure(quality);
   if (languageChanged) {
@@ -180,8 +195,8 @@ function apply(snapshot: Snapshot) {
 }
 
 function render() {
-  const byMethod = rankingScope.value === "methods";
-  const title = t(byMethod ? "Top methods" : "Top modules");
+  const scope = rankingScope.value as RankingScope;
+  const title = t(scope === "modules" ? "Top modules" : scope === "methods" ? "Top methods" : "Methods in this window");
   if (rankingTitle.textContent !== title) rankingTitle.textContent = title;
   if (!displayed) return;
   const available = metricIds.filter(id => displayed?.capabilities.some(item => item.metric === id));
@@ -211,6 +226,8 @@ function render() {
   transitionText(metricLegend, visibleMetrics.map(id => t(metricDetails[id].legend)).join(" · "));
   empty.hidden = displayed.nodes.length > 0;
   pauseButton.disabled = displayed.nodes.length === 0;
+  saveSnapshotButton.disabled = displayed.nodes.length === 0;
+  rankFilter.disabled = displayed.nodes.length === 0;
   collapseAll.disabled = expanded.size === 0;
   const graph = layout.project(displayed, expanded);
   if (selected && !graph.nodes.some(node => node.id === selected)) {
@@ -220,7 +237,7 @@ function render() {
       : parentId && graph.libraryModules.includes(parentId) ? graph.libraryId : undefined;
   }
   map.show(graph, selected, visibleMetrics);
-  inspect(displayed, graph, selected, expanded, byMethod, rankBy, visibleMetrics, choose);
+  inspect(displayed, graph, selected, expanded, scope, rankFilter.value, rankBy, visibleMetrics, choose);
 }
 
 function updateStatus() {

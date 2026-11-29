@@ -1,4 +1,4 @@
-import type { GraphNode, Measurement, Projection, Snapshot } from "./graph/layout";
+import type { GraphNode, Measurement, Projection, Snapshot, MethodPeak } from "./graph/layout";
 import { displayedRate, methodLabel, metricDetails, toRate, type MetricId } from "./graph/metrics";
 import { transitionText } from "./transition";
 import { isRussian, nodeLabel, number, t } from "./language";
@@ -9,12 +9,15 @@ const values = document.querySelector<HTMLElement>("#selection-values")!;
 const groups = document.querySelector<HTMLUListElement>("#groups")!;
 const coverage = document.querySelector<HTMLElement>("#coverage")!;
 const rankMetric = document.querySelector<HTMLElement>("#rank-metric")!;
+const noMatches = document.querySelector<HTMLElement>("#rank-no-matches")!;
 const rows = new Map<string, HTMLButtonElement>();
 const groupLists = new Map<string | null, { list: HTMLUListElement; buttons: Map<string, HTMLButtonElement> }>();
 groupLists.set(null, { list: groups, buttons: new Map() });
 
+export type RankingScope = "modules" | "methods" | "current-methods";
+
 export function inspect(snapshot: Snapshot, graph: Projection, selected: string | undefined,
-  expanded: ReadonlySet<string>, byMethod: boolean, metric: MetricId, visibleMetrics: readonly MetricId[],
+  expanded: ReadonlySet<string>, scope: RankingScope, filter: string, metric: MetricId, visibleMetrics: readonly MetricId[],
   choose: (node: GraphNode, toggle: boolean) => void) {
   const interval = (snapshot.endMs ?? 0) - (snapshot.startMs ?? 0);
   const definition = metricDetails[metric];
@@ -37,38 +40,49 @@ export function inspect(snapshot: Snapshot, graph: Projection, selected: string 
   }
   const measurement = metrics.get(metric)!;
 
-  rankMetric.textContent = [byMethod && t("Session peaks"), t(definition.description),
-    capability?.quality === "estimated" && t("estimated")].filter(Boolean).join(" · ");
-  const candidates = byMethod ? snapshot.nodes.filter(node => node.kind === "method")
+  const byMethod = scope !== "modules";
+  const sessionPeaks = scope === "methods";
+  setText(rankMetric, [byMethod && t(sessionPeaks ? "Session peaks" : "This window"),
+    t(definition.description), capability?.quality === "estimated" && t("estimated")].filter(Boolean).join(" · "));
+  const query = filter.trim().toLowerCase();
+  const nodes = byMethod ? snapshot.nodes.filter(node => node.kind === "method")
     : graph.nodes.filter(node => node.kind === "module" || node.kind === "library");
-  const rankings = new Map([...measurement].map(([id, reading]) => [id, { reading, interval }]));
-  if (byMethod && snapshot.methodPeaks) {
-    rankings.clear();
-    for (const peak of snapshot.methodPeaks) {
-      if (peak.reading.metric === metric) {
-        rankings.set(peak.reading.nodeId, { reading: peak.reading, interval: peak.endMs - peak.startMs });
-      }
-    }
+  const candidates = nodes.filter(node => {
+    if (!query) return true;
+    const parent = node.parentId ? index.get(node.parentId) : undefined;
+    const label = parent ? `${nodeLabel(parent)} / ${nodeLabel(node)}` : nodeLabel(node);
+    return label.toLowerCase().includes(query);
+  });
+  noMatches.hidden = !query || candidates.length > 0 || snapshot.nodes.length === 0;
+  const rankings = new Map<string, MethodPeak>();
+  const readings = (sessionPeaks ? snapshot.methodPeaks : undefined) ??
+    [...measurement.values()].map(reading => ({ reading, startMs: snapshot.startMs ?? 0, endMs: snapshot.endMs ?? 0 }));
+  for (const entry of readings) {
+    if (entry.reading.metric === metric) rankings.set(entry.reading.nodeId, entry);
   }
-  const ranked = candidates
-    .filter(node => byMethod || rankings.get(node.id)?.reading.value != null)
-    .sort((a, b) => {
+  const duration = (entry: MethodPeak) => entry.endMs - entry.startMs;
+  const ranked = candidates.filter(node => query || byMethod || rankings.get(node.id)?.reading.value != null).sort((a, b) => {
       const left = rankings.get(a.id), right = rankings.get(b.id);
       if (left?.reading.value == null) return right?.reading.value == null ? 0 : 1;
       if (right?.reading.value == null) return -1;
-      if (metric === "calls" && left.reading.complete !== right.reading.complete) return Number(right.reading.complete) - Number(left.reading.complete);
-      if (metric === "calls" && !left.reading.complete) return right.reading.value - left.reading.value;
-      return toRate(right.reading.value, right.interval) - toRate(left.reading.value, left.interval);
+      if (metric === "calls") {
+        if (left.reading.complete !== right.reading.complete) return Number(right.reading.complete) - Number(left.reading.complete);
+        if (!left.reading.complete) return right.reading.value - left.reading.value;
+      }
+      return toRate(right.reading.value, duration(right)) - toRate(left.reading.value, duration(left));
     });
 
   const focusedId = rank.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.node : undefined;
   const focused = focusedId && candidates.find(node => node.id === focusedId);
-  const leaders = byMethod ? ranked : ranked.slice(0, 8);
+  const leaders = byMethod || query ? ranked : ranked.slice(0, 8);
   const visibleRanks = focused && !leaders.includes(focused) ? [...leaders, focused] : leaders;
   syncButtons(rank, rows, visibleRanks, node => choose(node, false), button => {
     const entry = rankings.get(button.dataset.node!);
-    return displayedRate(entry?.reading, metric, entry?.interval ?? 0) +
-      (entry?.reading.value != null && !entry.reading.complete && metric !== "calls" ? ` ${t("(partial)")}` : "");
+    const rate = displayedRate(entry?.reading, metric, entry ? duration(entry) : 0);
+    if (entry?.reading.value == null) return rate;
+    const partial = !entry.reading.complete && metric !== "calls" ? ` ${t("(partial)")}` : "";
+    const window = scope !== "current-methods" ? "" : ` · ${t("Window")} ${number(entry.startMs)}–${number(entry.endMs)} ${t("ms")}`;
+    return rate + partial + window;
   });
   syncGroups(graph, selected, expanded, choose);
 

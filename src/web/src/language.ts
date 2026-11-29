@@ -42,13 +42,19 @@ const russian: Record<string, string> = {
   "Collapse all": "Свернуть всё",
   "Pause": "Пауза",
   "Resume": "Продолжить",
+  "Save snapshot": "Сохранить снимок",
   "Runtime map. Use arrow keys to pan and plus or minus to zoom.": "Карта выполнения. Используй стрелки для перемещения, плюс и минус для масштаба.",
   "Attach to a running .NET process to see its activity.": "Подключись к запущенному процессу .NET, чтобы увидеть его активность.",
   "Line: observed stack link": "Линия: связь в стеке вызовов",
   "Map inspection": "Данные карты",
   "Top modules": "Топ модулей",
+  "Window": "Интервал",
   "Top methods": "Топ методов",
   "Ranking view": "Вид рейтинга",
+  "Methods in this window": "Методы за текущий интервал",
+  "This window": "Текущий интервал",
+  "Filter ranking": "Поиск по рейтингу",
+  "No matching names.": "Совпадений нет.",
   "Session peaks": "Пики за сеанс",
   "Rank by": "Сортировка",
   "Inspector": "Подробности",
@@ -157,8 +163,9 @@ export function localizeMarkup() {
   const staticText = [...document.querySelectorAll(
     "#settings-title, .settings-fields label, .settings-fields p, #graphics-quality option, #theme option, " +
     ".attach label, #attach, #detach, #map-title, .metrics button, #reset-view, #collapse-all, " +
-    "#metric-caption, #metric-legend, #branch-legend, #map-empty, #attach-progress span:last-child, " +
+    "#metric-caption, #metric-legend, #branch-legend, #map-empty, #attach-progress span:last-child, #save-snapshot, " +
     "#ranking-title, .ranking-scope label, #ranking-scope option, #ranking-control label, #rank-metric, " +
+    ".ranking-filter label, #rank-no-matches, " +
     "#inspector-title, #selection-name, #groups-title"
   )].map(element => [element, element.textContent ?? ""] as const);
   const labels = [...document.querySelectorAll("[aria-label]")]

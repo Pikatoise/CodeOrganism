@@ -75,6 +75,7 @@
                 <button id="reset-view" type="button">Reset view</button>
                 <button id="collapse-all" type="button" disabled>Collapse all</button>
                 <button id="pause" type="button" disabled>Pause</button>
+                <button id="save-snapshot" type="button" disabled>Save snapshot</button>
               </div>
             </div>
             <div class="map">
@@ -104,11 +105,17 @@
                 <select id="ranking-scope">
                   <option value="modules">Top modules</option>
                   <option value="methods">Top methods</option>
+                  <option value="current-methods">Methods in this window</option>
                 </select>
               </div>
               <div id="ranking-control" hidden><label for="ranking-metric">Rank by</label> <select id="ranking-metric"></select></div>
+              <div class="ranking-filter">
+                <label for="rank-filter">Filter ranking</label>
+                <input id="rank-filter" type="search" disabled />
+              </div>
               <p id="rank-metric">CPU activity · milliseconds per second</p>
               <ol id="cpu-ranking" tabindex="0" aria-labelledby="ranking-title"></ol>
+              <p id="rank-no-matches" role="status" hidden>No matching names.</p>
               <p id="coverage" class="coverage"></p>
             </div>
           </details>

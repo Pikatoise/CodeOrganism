@@ -1,4 +1,5 @@
 import { expect, type Page } from "@playwright/test";
+import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { test } from "./host-fixture";
 
@@ -87,6 +88,49 @@ function update(page: Page, version: number, extra: object = {}) {
 
 const draw = (page: Page) => page.evaluate(() => (window as any).mapDraw as {
   points: { x: number; y: number }[]; hovered: boolean; neighborhood: boolean; selectedBranch: boolean; active: number; curves: number[][];
+});
+
+test("ranking filters names and a paused snapshot preserves its displayed window", async ({ page, host }) => {
+  await installStream(page);
+  await page.goto(host.url);
+  const save = page.getByRole("button", { name: "Save snapshot" });
+  await expect(save).toBeDisabled();
+  await update(page, 1, {
+    methodPeaks: [{
+      reading: { nodeId: "work-11", metric: "cpu", value: 5000, quality: "estimated", complete: true },
+      startMs: 0, endMs: 1000
+    }]
+  });
+  const scope = page.getByLabel("Ranking view");
+  const filter = page.getByRole("searchbox", { name: "Filter ranking" });
+  const rank = page.locator("#cpu-ranking");
+  await scope.selectOption("methods");
+  await expect(rank.getByRole("button").first()).toContainText("HandleOrder11");
+  await scope.selectOption("current-methods");
+  await expect(rank.getByRole("button").first()).toContainText("HandleOrder4");
+  await expect(rank.getByRole("button").first()).toContainText(/Window 0–1,000 ms/);
+  await filter.fill(" cAtAlOg ");
+  await expect(rank.getByRole("button")).toHaveCount(4);
+  await filter.fill("handleorder11");
+  await rank.getByRole("button").click();
+  await expect(page.locator("#selection-name")).toHaveText("Catalog / HandleOrder11");
+  await filter.fill("no such method");
+  await expect(page.getByText("No matching names.")).toBeVisible();
+  await filter.clear();
+  await expect(rank.getByRole("button")).toHaveCount(methods.length);
+
+  await page.getByRole("button", { name: "Pause" }).click();
+  await update(page, 2);
+  const downloadPromise = page.waitForEvent("download");
+  await save.click();
+  const download = await downloadPromise;
+  const file = JSON.parse(await readFile(await download.path(), "utf8"));
+  expect(file).toMatchObject({
+    formatVersion: 1,
+    snapshot: { sessionId: "fixture", version: 1, startMs: 0, endMs: 1000, nodes, relationships }
+  });
+  await page.getByRole("button", { name: "Resume" }).click();
+  await expect(rank.getByRole("button").first()).toContainText(/Window 1,000–2,000 ms/);
 });
 
 for (const width of [1440, 640]) {

@@ -55,6 +55,10 @@ Expand a module under **Groups** to reveal its methods. Select a node or ranking
 
 **Top modules** ranks each module by its latest measured rate. **Top methods** ranks by session peaks, including methods in collapsed groups. Select **Pause** to inspect a frozen map while collection continues, then **Resume** to jump to the latest state. Use the button at the map's lower-right corner to enter fullscreen and move the Ranking, Inspector, and Groups panels. The settings gear controls theme, language, and animation quality.
 
+Choose **Methods in this window** to rank methods by the readings on the map. Use **Filter ranking** to find a module or method by name. Selecting a method in the results reveals it on the map.
+
+Select **Save snapshot** to download the displayed window as JSON, including the source, topology, measurement quality, and session peaks. Pause the map first to save a particular window. The browser creates the file locally. Treat it as diagnostic data if it contains private module or method names.
+
 ## How it works
 
 ```mermaid

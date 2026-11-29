@@ -229,7 +229,9 @@ canvas:focus-visible { outline-offset: -3px; }
 .pulse { width: 7px; height: 7px; border-radius: 50%; background: var(--live); box-shadow: 0 0 10px var(--pulse-glow); }
 .branch { margin-left: 10px; border-top: 1px solid var(--legend-branch); width: 16px; }
 .inspector { align-self: start; padding: 18px; }
-#ranking-control, .ranking-scope { margin-top: 8px; font-size: 12px; }
+#ranking-control, .ranking-scope, .ranking-filter { margin-top: 8px; font-size: 12px; }
+.ranking-filter { display: grid; gap: 4px; }
+#rank-filter { min-inline-size: 0; }
 .inspector ol, .inspector ul { list-style: none; margin: 12px 0; padding: 0 4px; }
 .inspector #cpu-ranking {
   max-block-size: 13rem; overflow: auto; overscroll-behavior: contain; overflow-anchor: none; scrollbar-gutter: stable; }
