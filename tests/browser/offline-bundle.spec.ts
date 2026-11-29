@@ -1,6 +1,17 @@
 import { expect } from "@playwright/test";
 import { consoleDll, lineValue, test } from "./host-fixture";
 
+test("source build serves the map and finds the local connector", async ({ host, page }) => {
+  test.skip(process.platform !== "win32" || Boolean(process.env.CODEORGANISM_TEST_BUNDLE),
+    "Run from a Windows source build to verify the quick start.");
+  const workload = host.start(consoleDll);
+  const pid = await lineValue(workload, line => /"pid":(\d+)/.exec(line)?.[1]);
+  const response = await page.goto(host.url);
+  expect(response?.ok()).toBe(true);
+  await page.getByLabel("Process", { exact: true }).selectOption(pid);
+  await expect(page.getByRole("button", { name: "Attach", exact: true })).toBeEnabled();
+});
+
 test("published bundle serves local assets and attaches outside the repository", async ({ host, page }) => {
   test.skip(process.platform !== "win32" || process.env.CODEORGANISM_TEST_ETW !== "1" ||
     !process.env.CODEORGANISM_TEST_BUNDLE, "Set CODEORGANISM_TEST_BUNDLE and CODEORGANISM_TEST_ETW=1 to verify the Windows bundle.");

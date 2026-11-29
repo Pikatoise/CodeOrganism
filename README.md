@@ -16,7 +16,7 @@
 
 ## Quick start
 
-Use Windows 11 x64, PowerShell, Microsoft Edge, the .NET 10 SDK, and Node.js 24 or later. Run these commands from the repository root.
+To build from source, use Windows 11 x64, PowerShell, Microsoft Edge, the .NET 10 SDK, and Node.js 24 or later. Run these commands from the repository root.
 
 ```powershell
 dotnet build CodeOrganism.slnx -c Release
@@ -51,7 +51,7 @@ To try allocation tracking, start the sample with `dotnet run --project samples/
 | **Calls** | Glow around nodes | Method entries per second. Complete checkpoint windows provide exact counts for covered methods. The Inspector labels partial windows and shows covered entries. |
 | **Combined** | Pulse, size, and glow together | Compare the available signals. Choose a metric under **Rank by** to sort the list. |
 
-Expand a module under **Groups** to reveal its methods. Select a node or ranking entry to see its value, unit, measurement window, and coverage in the **Inspector**. A branch shows an observed stack link or an instrumented caller-to-callee relationship, depending on the source. **Unavailable** means the session has no reading for that node and metric. A measured zero is shown as zero.
+Expand a module under **Groups** to reveal its methods. Select a node or ranking entry to see its value, unit, measurement window, and coverage in the **Inspector**. The map draws observed stack links and instrumented caller-to-callee links with the same style. The JSON snapshot includes the evidence for each relationship. **Unavailable** means the session has no reading for that node and metric. A measured zero is shown as zero.
 
 **Top modules** ranks each module by its latest measured rate. **Top methods** ranks by session peaks, including methods in collapsed groups. Select **Pause** to inspect a frozen map while collection continues, then **Resume** to jump to the latest state. Use the button at the map's lower-right corner to enter fullscreen and move the Ranking, Inspector, and Groups panels. The settings gear controls theme, language, and animation quality.
 
@@ -92,7 +92,7 @@ If your Windows x64 bundle exposes **Profile method calls**, enable it before se
 
 ## Publish for offline use
 
-Use the quick-start tools. If your checkout builds the native call profiler as part of publish, also install Visual Studio 2022 or later or its Build Tools with **Desktop development with C++**, the x64 MSVC toolset, a Windows 10 or 11 SDK, and the .NET Framework 4.8 SDK.
+Publishing the Windows x64 bundle compiles the native call profiler. In addition to the quick-start tools, install Visual Studio 2022 or later or its Build Tools with **Desktop development with C++**, the x64 MSVC toolset, a Windows 10 or 11 SDK, and the .NET Framework 4.8 SDK.
 
 ```powershell
 dotnet publish src/CodeOrganism.Host -c Release -r win-x64 --self-contained false
@@ -126,6 +126,8 @@ npm.cmd --prefix src/web run check
 ```
 
 Use the [browser validation guide](specs/001-live-runtime-map/quickstart.md) for Playwright, real ETW capture, and bundle checks. See the [product specification](specs/001-live-runtime-map/spec.md) for feature scope.
+
+See the [improvement proposals](docs/improvements/README.md) for the roadmap, task backlog, and offline prototypes.
 
 ## License
 

@@ -103,5 +103,5 @@ A developer clicks, pans and opens panels on the fullscreen map without triggeri
 ## Assumptions
 
 - The PoC is a CPU-first feasibility checkpoint. The MVP includes the remaining two metrics in order: allocations, then method calls.
-- Recording, replay, comparison, export, IDE integration, multi-process maps, additional platforms, and static analysis are future scope.
+- The browser can export individual windows as JSON, and the CLI compares two exports from one session. Session recording, replay, comparison across sessions, standard profile formats, IDE integration, multi-process maps, additional platforms, and static analysis are future scope.
 - Compatibility and the CPU benchmark profile are qualified with the experiments in the [technical plan](plan.md).
