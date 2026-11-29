@@ -4,7 +4,7 @@ The [connector contract](contracts/connector-v1.md) specifies transport and the 
 
 ## Session
 
-- `Session.id`: Host-issued opaque identifier. Namespaces all node, edge and interval identities. A client retry with the same source and request ID returns the same session.
+- `Session.id`: Host-issued opaque identifier. Namespaces all node, edge and interval identities. See the [registration retry rules](contracts/connector-v1.md#lifecycle) for when a retry returns the same session.
 - `Session.source`: Stable producer ID, display name and optional target description. The .NET connector verifies PID plus start time internally.
 - `Session.state`: Connecting → live → ended or failed. Stale is a live-state indicator derived from update age. One connecting or live session can own the map. A completed map can remain visible until the user clears or replaces it.
 - `Session.capabilities`: Per-metric declaration of method, units and quality. A source may declare a non-empty subset of CPU, allocated bytes and method entries. If exact mode is absent, method entries are unavailable.
@@ -33,4 +33,6 @@ The [connector contract](contracts/connector-v1.md) specifies transport and the 
 ## View snapshot
 
 - `Snapshot.version`: Monotonic per session. Carries admitted topology, measurements, source state and loss indicators. SSE can skip intermediate versions. Resume and reconnect request the latest complete snapshot.
+- `Snapshot.methodPeaks`: The host keeps one winning reading and its interval per admitted method and metric in the session. Compare rates across window lengths. Keep the first reading on ties. For calls, prefer complete rates and retain the largest covered count until a complete reading arrives. Missing values leave the stored peak in place. The latest snapshot carries the summary even when a browser skips updates. A new session starts with an empty summary.
+- `Snapshot.moduleLatest`: The host keeps one latest non-null rollup and its original interval and coverage per admitted module and metric in the session. Use the latest accepted window, including a covered zero. Missing or unavailable values leave the reading in place. The latest snapshot carries this summary through skipped versions and reconnects. A new session starts with an empty summary. Rates use each reading's original interval, and synthetic library groups do not combine readings from different intervals.
 - `Snapshot.renderState`: Browser-only position, focus, filter, selection, animation phase and paused snapshot. Decay changes visual emphasis only. Exact values in the inspector stay tied to their measured windows.
