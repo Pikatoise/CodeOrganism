@@ -1,6 +1,6 @@
 # 29. First additional language: Python or Node.js
 
-**Stage:** 5 · **Priority:** P2 · **Complexity:** High · **Status:** Proposed
+**Stage:** 5 · **Priority:** P2 · **Complexity:** High · **Status:** Complete for the Node.js connector
 
 ## Problem and objective
 Supporting all languages at once is unnecessary; one independent connector validates the architecture.
@@ -9,9 +9,11 @@ Supporting all languages at once is unnecessary; one independent connector valid
 Choose based on demand and low-overhead sampling availability; Python sampling or Node.js Inspector CPU profiles. Convert only supported metrics and stacks to the contract; allow missing capabilities.
 
 ## Acceptance criteria
-- [ ] One connector supports attach/start, bounded data, stable identity, samples and benchmark; UI has no language-specific special cases.
-- [ ] Add tests for the main workflow, error handling and regressions.
-- [ ] Update documentation and record verified limitations.
+- [x] One connector supports attach/start, bounded data, stable identity, samples and benchmark; UI has no language-specific special cases.
+- [x] Add tests for the main workflow, error handling and regressions.
+- [x] Update documentation and record verified limitations.
+
+The [Node.js connector](../../samples/Connector.Node/README.md) captures V8 sampled CPU and stacks. The browser fixture verified start, attach, stable method IDs across processes and that an externally started target survives.
 
 ## Dependencies
 28, 17

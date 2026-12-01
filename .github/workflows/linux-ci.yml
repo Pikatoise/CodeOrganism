@@ -1,0 +1,35 @@
+name: Linux and Docker
+
+on:
+  pull_request:
+  push:
+    branches: [master]
+
+permissions:
+  contents: read
+
+jobs:
+  docker:
+    name: Docker (${{ matrix.distribution }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      matrix:
+        include:
+          - distribution: Ubuntu
+            runtime: mcr.microsoft.com/dotnet/aspnet:10.0
+          - distribution: Alpine
+            runtime: mcr.microsoft.com/dotnet/aspnet:10.0-alpine
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '10.0.x'
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+      - run: dotnet build samples/Workload.Console -c Release
+      - env:
+          DOTNET_RUNTIME_IMAGE: ${{ matrix.runtime }}
+        run: docker build --build-arg "DOTNET_RUNTIME_IMAGE=$DOTNET_RUNTIME_IMAGE" -t codeorganism:ci .
+      - run: node tests/linux/smoke.mjs codeorganism:ci

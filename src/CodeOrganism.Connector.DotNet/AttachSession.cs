@@ -80,7 +80,7 @@ public static class AttachSession
         {
             var line = await Console.In.ReadLineAsync();
             var request = line is null ? null : JsonSerializer.Deserialize<LocalAttachRequest>(line, ConnectorMessages.Json);
-            if (request is null)
+            if (request is null || request.Target is { ProfileCalls: true, CpuOnly: true } || !request.Target.HasValidCallScope)
                 return 2;
 
             _ = StopOnInputAsync(stop);
@@ -89,18 +89,29 @@ public static class AttachSession
             WriteStatus(new("connecting", Pid: target.Id));
             var started = target.StartTime.ToUniversalTime();
             var profiling = request.Target.ProfileCalls
-                ? await ProfilerCallCollector.AttachAsync(target, started, stop.Token)
+                ? await ProfilerCallCollector.AttachAsync(target, started, request.Target.CallScope, stop.Token)
                 : (Collector: null, Reason: null);
             await using var profiler = profiling.Collector;
             if (profiling.Reason is { } callsReason)
                 WriteStatus(new("connecting", Pid: target.Id, CallsReason: callsReason));
-            var result = await ObservationPublisher.RunAsync(client, target.Id, started, stop.Token,
-                (cadence, publish, active) => EtwWorker.CollectAsync(target.Id, started, cadence, publish, active,
-                    profilerNonce: profiler?.Nonce),
-                includeAllocations: true, callMeasurementMethod: profiler is null ? null : ProfilerCallCollector.MeasurementMethod);
-            status = result.TargetExited
-                ? new("exited", "The selected process exited.", target.Id)
-                : new("detached", "Collection stopped. The target was left running.", target.Id);
+            using var coverageStop = CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
+            var coverage = profiler is not null && request.Target.CallScope is not null
+                ? profiler.ReportCoverageAsync(target.Id, coverageStop.Token) : Task.CompletedTask;
+            try
+            {
+                var result = await ObservationPublisher.RunAsync(client, target.Id, started, stop.Token,
+                    (cadence, publish, active) => EtwWorker.CollectAsync(target.Id, started, cadence, publish, active,
+                        profilerNonce: profiler?.Nonce, includeAllocations: !request.Target.CpuOnly),
+                    includeAllocations: !request.Target.CpuOnly, callMeasurementMethod: profiler is null ? null : ProfilerCallCollector.MeasurementMethod);
+                status = result.TargetExited
+                    ? new("exited", "The selected process exited.", target.Id)
+                    : new("detached", "Collection stopped. The target was left running.", target.Id);
+            }
+            finally
+            {
+                coverageStop.Cancel();
+                await coverage;
+            }
         }
         catch (AttachException error)
         {

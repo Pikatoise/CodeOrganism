@@ -1,6 +1,6 @@
 # 06. Focus Mode and subgraph exploration
 
-**Stage:** 2 · **Priority:** P1 · **Complexity:** Medium · **Status:** Proposed
+**Stage:** 2 · **Priority:** P1 · **Complexity:** Medium · **Status:** Complete
 
 ## Problem and objective
 Dense graphs make the relevant neighborhood difficult to isolate.
@@ -9,9 +9,11 @@ Dense graphs make the relevant neighborhood difficult to isolate.
 Center the selected node; callers/callees/both, depth 1–3, pin/unpin; dim or hide unrelated graph; preserve layout and breadcrumbs. Distinguish sampled adjacency from instrumented relationships.
 
 ## Acceptance criteria
-- [ ] Selection reveals a bounded subgraph with return to full graph; cycles and isolated nodes work; keyboard accessibility and dense-fixture tests pass.
-- [ ] Add tests for the main workflow, error handling and regressions.
-- [ ] Update documentation and record verified limitations.
+- [x] Selection reveals a bounded subgraph with return to full graph; cycles and isolated nodes work; keyboard accessibility and dense-fixture tests pass.
+- [x] Add tests for the main workflow, error handling and regressions.
+- [x] Update documentation and record verified limitations.
+
+See the [verified workflow](../001-live-runtime-map/validation/advanced-diagnostics.md#explore-a-neighborhood).
 
 ## Dependencies
 04

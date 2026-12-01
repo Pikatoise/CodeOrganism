@@ -107,9 +107,13 @@ public class CpuAttachTests
 
 public sealed class ElevatedWindowsFactAttribute : FactAttribute
 {
-    public ElevatedWindowsFactAttribute()
+    public ElevatedWindowsFactAttribute(string? optIn = null)
     {
-        if (!OperatingSystem.IsWindows() || !Environment.Is64BitProcess || !IsElevated())
+        if (optIn is not null && Environment.GetEnvironmentVariable(optIn) != "1")
+            Skip = $"Set {optIn}=1 to run this measurement.";
+        else if (Environment.GetEnvironmentVariable("CODEORGANISM_TEST_ETW") == "0")
+            Skip = "ETW tests are disabled on this runner. Use the dedicated elevated Windows workflow.";
+        else if (!OperatingSystem.IsWindows() || !Environment.Is64BitProcess || !IsElevated())
             Skip = "Requires elevated 64-bit Windows for ETW CPU sampling.";
     }
 

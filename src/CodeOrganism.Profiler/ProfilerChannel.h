@@ -14,6 +14,16 @@ struct AttachRequest
     GUID nonce;
 };
 
+struct ScopedAttachRequest
+{
+    AttachRequest target;
+    std::uint32_t durationSeconds;
+    std::uint32_t methodToken;
+    GUID moduleVersion;
+    wchar_t assemblyFile[260];
+    wchar_t typeName[512];
+};
+
 struct CheckpointEntry
 {
     std::uint64_t methodId;
@@ -36,6 +46,18 @@ struct Checkpoint
     CheckpointEntry entries[MaxMethods];
 };
 
+struct CallProfileCoverage
+{
+    std::uint32_t eligible;
+    std::uint32_t instrumented;
+    std::uint32_t partial;
+    std::uint32_t skipped;
+    std::uint32_t pending;
+    std::uint32_t limitReached;
+};
+
 static_assert(sizeof(AttachRequest) == 40);
+static_assert(sizeof(ScopedAttachRequest) == 1608);
 static_assert(sizeof(CheckpointEntry) == 432);
 static_assert(offsetof(Checkpoint, entries) == 32);
+static_assert(sizeof(CallProfileCoverage) == 24);

@@ -165,6 +165,9 @@ main { display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; padding:
 .attach input { width: 86px; }
 .attach .call-profiling { display: flex; align-items: center; gap: 4px; align-self: center; }
 .attach .call-profiling input { width: auto; }
+.attach #call-scope:not([hidden]) { display: flex; gap: 8px; flex: 1 0 100%; flex-wrap: wrap; align-items: end; }
+.attach #call-scope input:not([type="number"]) { width: min(100%, 176px); }
+.attach #call-scope small, .attach #call-coverage { width: 100%; font-size: 12px; }
 .attach p { width: 100%; block-size: 2.75em; line-height: 1.35; overflow: auto; overflow-wrap: anywhere; font-size: 12px; }
 button, select, input { min-height: 34px; font: inherit; color: inherit; border: 1px solid var(--control-border); background: var(--control); padding: 6px 9px; border-radius: 7px; }
 button { cursor: pointer; }
@@ -175,6 +178,7 @@ button.primary { background: var(--accent); border-color: var(--accent-border); 
 button:disabled { color: var(--disabled); opacity: .65; cursor: default; }
 :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .map-header { justify-content: space-between; align-items: center; }
+.map-header:has(#focus-controls:not([hidden]), #map-filters:not([hidden]), #timeline:not([hidden])) { flex-wrap: wrap; }
 .map-area { position: relative; }
 #attach-overlay { position: absolute; inset: 0; display: grid; place-items: center;
   background: var(--overlay); z-index: 1; opacity: 1;
@@ -191,6 +195,61 @@ button:disabled { color: var(--disabled); opacity: .65; cursor: default; }
 .map-header p, .inspector p { margin-top: 6px; font-size: 12px; }
 #metric-caption { min-inline-size: min(16rem, 65vw); min-block-size: 1.4em; }
 .map-controls { display: flex; flex-wrap: wrap; gap: 6px; }
+#focus-controls:not([hidden]), #focus-trail { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+#focus-controls { grid-column: 1 / -1; flex-basis: 100%; font-size: 12px; min-inline-size: 0; }
+#focus-trail { min-inline-size: 0; }
+#focus-trail button { max-inline-size: min(24em, 70vw); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#focus-evidence { flex-basis: 100%; }
+#pin-focus[aria-pressed="true"] { background: var(--accent); border-color: var(--accent-border); }
+#map-filters:not([hidden]) { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+#map-filters { flex-basis: 100%; font-size: 12px; }
+#map-filters input:not([type="checkbox"]), #map-filters select { max-inline-size: 15em; }
+#threshold-filter { inline-size: 7em; }
+#filter-status { flex-basis: 100%; }
+#timeline:not([hidden]) { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+#timeline { flex-basis: 100%; font-size: 12px; min-inline-size: 0; }
+#timeline-lanes { flex: 1 0 100%; display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px; }
+#timeline-chart { height: 72px; cursor: crosshair; }
+#timeline-metrics { display: grid; grid-template-rows: repeat(3, 1fr); align-items: center; }
+#timeline-status { flex-basis: 100%; }
+:is(#runtime-counters, #allocation-types) { flex-basis: 100%; font-size: 12px; }
+:is(#runtime-counters, #allocation-types) h3 { margin: 0; font-size: 13px; }
+:is(#runtime-counter-values, #allocation-type-values) { grid-template-columns: minmax(100px, 1fr) minmax(0, 3fr); }
+#runtime-event-values { max-block-size: 10em; overflow: auto; padding-inline-start: 1.3em; }
+#allocation-types a { color: var(--graph-label); }
+:is(#selection-relationships, #method-history) h3 { margin: 10px 0 2px; font-size: 13px; }
+#method-history { font-size: 12px; }
+#method-history-chart { width: 100%; height: 60px; cursor: crosshair; }
+#method-history-cursor { width: 100%; }
+#method-history-reading { display: block; overflow-wrap: anywhere; }
+#selection-relationships ul { margin-block: 4px 8px; }
+#selection-values dd, #selection-relationships li button { overflow-wrap: anywhere; }
+:is(#stack-explorer, #recording-dialog, #diff-dialog) { inline-size: min(900px, calc(100% - 28px)); max-block-size: 86vh; padding: 16px;
+  border: 1px solid var(--border); border-radius: 14px; background: var(--panel); color: var(--text); }
+#recording-dialog { inline-size: min(480px, calc(100% - 28px)); }
+#recording-dialog input[type="file"] { max-inline-size: 100%; }
+:is(#stack-explorer, #recording-dialog, #diff-dialog)::backdrop { background: var(--overlay); }
+.diff-controls { display: grid; grid-template-columns: minmax(7rem, 1fr) minmax(0, 2fr); gap: 6px; align-items: center; font-size: 12px; }
+.diff-controls :is(input, select) { min-inline-size: 0; max-inline-size: 100%; }
+.diff-results { max-block-size: 34vh; overflow: auto; }
+.diff-results table { border-collapse: collapse; inline-size: 100%; font-size: 12px; }
+.diff-results :is(th, td) { text-align: start; padding: 6px; border-bottom: 1px solid var(--divider); }
+.diff-results td:not(:first-child) { white-space: nowrap; }
+.diff-results td:first-child { overflow-wrap: anywhere; }
+#diff-status { font-size: 12px; margin-block-start: 8px; }
+.stack-toolbar { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; margin-block: 8px; }
+.stack-toolbar:first-child { justify-content: space-between; }
+#stack-search { max-inline-size: 100%; }
+#stack-coverage, #hot-paths { font-size: 12px; }
+#stack-explorer h3 { font-size: 14px; margin-block: 12px 6px; }
+#flame-graph { max-block-size: 38vh; overflow: auto; }
+.flame-row { position: relative; height: 26px; }
+.flame-row button { position: absolute; inset-block: 1px; padding: 2px 4px; min-width: 0;
+  background: var(--pressed); border-radius: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.flame-row button[data-match="true"] { background: var(--accent); outline: 2px solid var(--focus); outline-offset: -2px; }
+#hot-paths { padding-inline-start: 1.65rem; }
+#hot-paths li { margin-block: 4px; overflow-wrap: anywhere; }
+#cpu-ranking button[aria-current="true"] { border-color: var(--accent-border); }
 .zoom-controls { display: flex; align-items: stretch; gap: 4px; }
 .zoom-controls button { min-inline-size: 34px; }
 #zoom-level { inline-size: 6.4em; text-align: center; font-variant-numeric: tabular-nums; }

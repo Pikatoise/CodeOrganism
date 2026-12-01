@@ -1,6 +1,6 @@
 # 03. CI/CD and compatibility matrix
 
-**Stage:** 1 · **Priority:** P0 · **Complexity:** Medium · **Status:** Proposed
+**Stage:** 1 · **Priority:** P0 · **Complexity:** Medium · **Status:** Implemented, GitHub setup pending
 
 ## Problem and objective
 No CI workflow was found in the working branch; local reports are not a reproducible build.
@@ -10,8 +10,10 @@ Add Windows CI for .NET unit tests, TypeScript check/build, Playwright with synt
 
 ## Acceptance criteria
 - [ ] Required checks block failing PRs; skipped ETW tests are explicitly marked; artifacts and compatibility matrix logs are published.
-- [ ] Add tests for the main workflow, error handling and regressions.
-- [ ] Update documentation and record verified limitations.
+- [x] Add tests for the main workflow, error handling and regressions.
+- [x] Update documentation and record verified limitations.
+
+The repository includes hosted PR checks and an opt-in elevated Windows workflow. The [compatibility matrix](../001-live-runtime-map/validation/windows-ci.md) records local results and the required GitHub setup.
 
 ## Dependencies
 01

@@ -1,0 +1,124 @@
+name: Windows CI
+
+on:
+  pull_request:
+  push:
+    branches: [master]
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  managed:
+    name: Managed and browser
+    runs-on: windows-2025
+    timeout-minutes: 20
+    env:
+      CODEORGANISM_TEST_ETW: '0'
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '10.0.x'
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+      - name: Build and test .NET
+        run: |
+          dotnet build CodeOrganism.slnx -c Release -p:NuGetAuditMode=all '-warnaserror:NU1903;NU1904'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          dotnet test CodeOrganism.slnx -c Release --no-build --logger 'trx;LogFilePrefix=windows' --results-directory TestResults
+      - name: Check and build browser assets
+        run: |
+          npm.cmd --prefix src/web ci --no-audit
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npm.cmd --prefix src/web run check
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npm.cmd --prefix src/web run build
+      - name: Test source build in Edge
+        working-directory: tests/browser
+        run: |
+          npm.cmd ci --no-audit
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npm.cmd test -- --reporter=list,html
+      - name: Audit npm dependencies
+        run: |
+          npm.cmd --prefix src/web audit --audit-level=high
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npm.cmd --prefix tests/browser audit --audit-level=high
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: windows-managed-browser-results
+          path: |
+            TestResults
+            tests/browser/playwright-report
+            tests/browser/test-results
+
+  native:
+    name: Native and package
+    runs-on: windows-2025
+    timeout-minutes: 20
+    env:
+      CODEORGANISM_TEST_ETW: '0'
+      CODEORGANISM_TEST_SELF_CONTAINED: '1'
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '10.0.x'
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+      - name: Build profiler, publish and verify archive
+        run: |
+          $version = if ($env:GITHUB_REF_TYPE -eq 'tag') { $env:GITHUB_REF_NAME.Substring(1) } else { "0.0.0-ci.$env:GITHUB_RUN_NUMBER" }
+          ./tools/Publish-WindowsRelease.ps1 -Version $version
+          $name = "CodeOrganism-$version-win-x64"
+          $zip = "build/releases/$name.zip"
+          $expected = (Get-Content -LiteralPath "$zip.sha256").Split(' ')[0]
+          if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ine $expected) {
+            throw 'Release archive checksum mismatch.'
+          }
+          Expand-Archive -LiteralPath $zip -DestinationPath $env:RUNNER_TEMP
+          "CODEORGANISM_TEST_BUNDLE=$(Join-Path $env:RUNNER_TEMP $name)" >> $env:GITHUB_ENV
+      - name: Test the extracted archive in Edge
+        run: |
+          dotnet build samples/Workload.Console -c Release
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npm.cmd --prefix tests/browser ci --no-audit
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npm.cmd --prefix tests/browser test -- offline-bundle.spec.ts --reporter=list,html
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: windows-package-results
+          path: tests/browser/playwright-report
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows-x64-release
+          path: |
+            build/releases/*.zip
+            build/releases/*.sha256
+            build/releases/*.md
+          if-no-files-found: error
+          compression-level: 0
+
+  release:
+    name: Publish tagged release
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: [managed, native]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: windows-x64-release
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          name="CodeOrganism-${GITHUB_REF_NAME#v}-win-x64"
+          gh release create "$GITHUB_REF_NAME" "$name.zip" "$name.zip.sha256" --verify-tag --notes-file "$name.md"

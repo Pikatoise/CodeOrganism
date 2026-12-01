@@ -1,6 +1,6 @@
 # 23. Import and export standard profiles
 
-**Stage:** 4 · **Priority:** P2 · **Complexity:** High · **Status:** Proposed
+**Stage:** 4 · **Priority:** P2 · **Complexity:** High · **Status:** Complete for sample-count speedscope and map images
 
 ## Problem and objective
 JSON snapshots cannot reconstruct stack traces.
@@ -9,9 +9,11 @@ JSON snapshots cannot reconstruct stack traces.
 After stack store, support weighted sampled speedscope JSON; investigate .nettrace and pprof adapters; retain units/metadata and never fabricate exact calls from samples. Export map PNG/SVG with legend.
 
 ## Acceptance criteria
-- [ ] Export opens in external tool; import fixture with known stacks; schema/size validation and no external requests.
-- [ ] Add tests for the main workflow, error handling and regressions.
-- [ ] Update documentation and record verified limitations.
+- [x] Export opens in external tool; import fixture with known stacks; schema/size validation and no external requests.
+- [x] Add tests for the main workflow, error handling and regressions.
+- [x] Update documentation and record verified limitations.
+
+The [export guide](../001-live-runtime-map/validation/advanced-diagnostics.md#local-recordings-and-export) describes round-trip support and the remaining format adapters.
 
 ## Dependencies
 17, 21

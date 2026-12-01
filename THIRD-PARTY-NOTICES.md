@@ -8,7 +8,7 @@ The Windows x64 distribution includes the following .NET Foundation components u
 
 `connector/amd64/KernelTraceControl.dll` is a Microsoft Windows Performance Toolkit component. The Windows SDK terms govern redistribution of that binary. [Microsoft Windows SDK license](https://github.com/microsoft/win32metadata/blob/main/licenses/sdk_license.txt)
 
-The bundle uses a separately installed ASP.NET Core 10 Runtime.
+The self-contained bundle includes the .NET and ASP.NET Core runtimes. Their licenses and notices ship in the `licenses` directory. A framework-dependent publish uses a separately installed ASP.NET Core runtime.
 
 ## MIT License
 

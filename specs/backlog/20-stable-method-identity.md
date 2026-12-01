@@ -1,6 +1,6 @@
 # 20. Stable method identity across runs
 
-**Stage:** 4 · **Priority:** P1 · **Complexity:** High · **Status:** Proposed
+**Stage:** 4 · **Priority:** P1 · **Complexity:** High · **Status:** Complete for file-backed methods
 
 ## Problem and objective
 CLI compares only one session; runtime IDs change.
@@ -9,9 +9,11 @@ CLI compares only one session; runtime IDs change.
 Separate session ID from canonical identity: assembly identity, full type, method signature and generic arity. Use MVID/token for exact within-build matching; handle cross-version matching, ambiguity and renamed methods separately.
 
 ## Acceptance criteria
-- [ ] Two runs of same build match; overloads and different assemblies remain separate; version changes and ambiguity marked; synthetic ID tests.
-- [ ] Add tests for the main workflow, error handling and regressions.
-- [ ] Update documentation and record verified limitations.
+- [x] Two runs of same build match; overloads and different assemblies remain separate; version changes and ambiguity marked; synthetic ID tests.
+- [x] Add tests for the main workflow, error handling and regressions.
+- [x] Update documentation and record verified limitations.
+
+See the [verified workflow](../001-live-runtime-map/validation/advanced-diagnostics.md#scale-and-identity).
 
 ## Dependencies
 11

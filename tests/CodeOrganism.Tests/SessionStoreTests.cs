@@ -164,6 +164,53 @@ public class SessionStoreTests
         Assert.NotNull(store.Register(Source with { RequestId = "second" }).Value);
     }
 
+    [Fact]
+    public void ResumesARecentCursorAndResynchronizesExpiredOrForeignCursors()
+    {
+        var clock = new TestClock();
+        var store = new SessionStore(clock, Limits);
+        var session = store.Register(Source).Value!.SessionId;
+        for (var sequence = 1; sequence <= 65; sequence++)
+        {
+            var batch = Batch(sequence, (sequence - 1) * 100, sequence == 1 ? [Module, Method] : []);
+            Assert.Equal(202, store.Publish(session, batch).Status);
+            clock.Advance(100);
+        }
+
+        Assert.Equal(7, store.Read(oldest: true).Snapshot!.Version);
+        Assert.Equal(63, store.Read(session, 62).Snapshot!.Version);
+        Assert.Equal(66, store.Read(session, 2).Snapshot!.Version);
+        Assert.Equal(66, store.Read(session, 66).Snapshot!.Version);
+        Assert.Equal(66, store.Read(Guid.NewGuid().ToString("N"), 50).Snapshot!.Version);
+
+        store.End(session, new(EndReason.Detached));
+        var next = store.Register(Source with { RequestId = "new-session" }).Value!;
+        Assert.Equal(next.SessionId, store.Read(session, 65).Snapshot!.SessionId);
+        Assert.Equal(next.SessionId, store.Read(oldest: true).Snapshot!.SessionId);
+    }
+
+    [Fact]
+    public void CapsHistoryWithChangingTopologyMetadata()
+    {
+        var clock = new TestClock();
+        var store = new SessionStore(clock, Limits with { MaxNodes = 10_000 });
+        var session = store.Register(Source).Value!.SessionId;
+        for (var sequence = 1; sequence <= 12; sequence++)
+        {
+            var methods = Enumerable.Range(0, 64).Select(i => Method with
+            {
+                Id = $"method-{sequence}-{i}", Signature = new string('S', 1_024), TypeName = new string('T', 512)
+            });
+            var topology = sequence == 1 ? new[] { Module, Method }.Concat(methods).ToArray() : methods.ToArray();
+            Assert.Equal(202, store.Publish(session, Batch(sequence, (sequence - 1) * 100, topology)).Status);
+            clock.Advance(100);
+        }
+
+        Assert.True(store.Read(oldest: true).Snapshot!.Version > 1);
+        Assert.Equal(13, store.Read(session, 1).Snapshot!.Version);
+        Assert.Equal(770, store.Read().Snapshot!.Nodes.Length);
+    }
+
     private static ConnectorBatch Batch(long sequence, long start, GraphNode[] nodes) =>
         new(sequence, start, start + 100, nodes, [], [new("method", Metric.Calls, 2, Quality.Exact, true)], []);
 

@@ -1,6 +1,6 @@
 # 21. Recording & Replay
 
-**Stage:** 4 · **Priority:** P1 · **Complexity:** High · **Status:** Proposed
+**Stage:** 4 · **Priority:** P1 · **Complexity:** High · **Status:** Complete for bounded local recordings
 
 ## Problem and objective
 Browser history disappears on reload; JSON snapshots lack complete stacks.
@@ -9,9 +9,11 @@ Browser history disappears on reload; JSON snapshots lack complete stacks.
 Optional versioned .cosession format: manifest, topology, metric windows, events, stacks, environment/quality. Stream writes, chunk index, size/time limits, recovery and offline replay; redact names/paths and obtain explicit recording consent.
 
 ## Acceptance criteria
-- [ ] Record a repeatable scenario, close target/host and reopen offline; gaps and seeking correct; malformed files do not crash host; bounded writes and no automatic upload.
-- [ ] Add tests for the main workflow, error handling and regressions.
-- [ ] Update documentation and record verified limitations.
+- [x] Record a repeatable scenario, close target/host and reopen offline; gaps and seeking correct; malformed files do not crash host; bounded writes and no automatic upload.
+- [x] Add tests for the main workflow, error handling and regressions.
+- [x] Update documentation and record verified limitations.
+
+See the [verified workflow](../001-live-runtime-map/validation/advanced-diagnostics.md#local-recordings-and-export).
 
 ## Dependencies
 10, 11, 17, 20

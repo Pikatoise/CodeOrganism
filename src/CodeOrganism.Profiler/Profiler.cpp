@@ -27,24 +27,62 @@ using Microsoft::WRL::ComPtr;
 constexpr GUID ProfilerClassId = { 0xd0f24cb1, 0x9a88, 0x4205, { 0xb4, 0x8c, 0xea, 0x57, 0xa2, 0x3e, 0x91, 0x3f } };
 constexpr DWORD BlockInlining = 1;
 constexpr size_t MaxProcessCounters = 8192;
+constexpr size_t CounterStripeCount = 32;
 constexpr std::uint64_t UnixEpochFileTime = 116444736000000000ULL;
 
 struct Counter
 {
-    std::atomic<std::uint64_t> count{0};
-    bool active = false;
+    std::atomic<bool> active{false};
 };
 
 // IL from an active frame may outlive RequestRevert. These addresses are never reused.
-SRWLOCK counterGate = SRWLOCK_INIT;
 std::array<Counter, MaxProcessCounters> counters;
 std::atomic<size_t> nextCounter{0};
 
+struct alignas(64) CounterStripe
+{
+    SRWLOCK gate = SRWLOCK_INIT;
+    std::array<BYTE, 64 - sizeof(SRWLOCK)> padding{};
+    std::array<std::uint64_t, MaxProcessCounters> counts{};
+};
+
+std::array<CounterStripe, CounterStripeCount> counterStripes;
+
+class CounterBoundary
+{
+public:
+    CounterBoundary()
+    {
+        for (auto& stripe : counterStripes) AcquireSRWLockExclusive(&stripe.gate);
+    }
+
+    ~CounterBoundary()
+    {
+        for (auto stripe = counterStripes.rbegin(); stripe != counterStripes.rend(); ++stripe)
+            ReleaseSRWLockExclusive(&stripe->gate);
+    }
+
+    CounterBoundary(const CounterBoundary&) = delete;
+    CounterBoundary& operator=(const CounterBoundary&) = delete;
+
+    std::uint64_t Count(const Counter* counter) const
+    {
+        const auto slot = static_cast<size_t>(counter - counters.data());
+        std::uint64_t total = 0;
+        for (const auto& stripe : counterStripes) total += stripe.counts[slot];
+        return total;
+    }
+};
+
 void STDMETHODCALLTYPE CountEntry(Counter* counter)
 {
-    AcquireSRWLockShared(&counterGate);
-    if (counter->active) counter->count.fetch_add(1, std::memory_order_relaxed);
-    ReleaseSRWLockShared(&counterGate);
+    if (!counter->active.load(std::memory_order_relaxed)) return;
+    // Windows thread IDs usually leave the lowest two bits clear.
+    auto& stripe = counterStripes[(GetCurrentThreadId() >> 2) % CounterStripeCount];
+    AcquireSRWLockExclusive(&stripe.gate);
+    if (counter->active.load(std::memory_order_relaxed))
+        ++stripe.counts[static_cast<size_t>(counter - counters.data())];
+    ReleaseSRWLockExclusive(&stripe.gate);
 }
 
 std::int64_t UnixTimeMilliseconds()
@@ -92,7 +130,7 @@ bool GetBodyLayout(const BYTE* body, ULONG size, ULONG& headerSize, ULONG& codeS
 bool IsSelectedProcess(const AttachRequest& request)
 {
     FILETIME created{}, exited{}, kernel{}, user{};
-    if (request.version != 2 || request.pid != GetCurrentProcessId() ||
+    if (request.pid != GetCurrentProcessId() ||
         !GetProcessTimes(GetCurrentProcess(), &created, &exited, &kernel, &user))
         return false;
 
@@ -109,6 +147,7 @@ struct Method
     bool requested = false;
     bool rewritten = false;
     bool failed = false;
+    bool eligible = false;
     FunctionID function = 0;
     Counter* counter = nullptr;
     wchar_t moduleName[NameLength]{};
@@ -144,9 +183,21 @@ public:
 
     HRESULT STDMETHODCALLTYPE InitializeForAttach(IUnknown* runtime, void* data, UINT size) override
     {
-        if (!data || size != sizeof(AttachRequest)) return E_INVALIDARG;
+        if (!data || (size != sizeof(AttachRequest) && size != sizeof(ScopedAttachRequest))) return E_INVALIDARG;
         AttachRequest request{};
         std::memcpy(&request, data, sizeof(request));
+        scoped = size == sizeof(ScopedAttachRequest);
+        if (request.version != (scoped ? 3u : 2u)) return E_INVALIDARG;
+        if (scoped)
+        {
+            std::memcpy(&scope, data, sizeof(scope));
+            if (scope.durationSeconds < 1 || scope.durationSeconds > 120 ||
+                !scope.assemblyFile[0] || scope.assemblyFile[std::size(scope.assemblyFile) - 1] ||
+                scope.typeName[std::size(scope.typeName) - 1] ||
+                (scope.methodToken && (TypeFromToken(scope.methodToken) != mdtMethodDef ||
+                    RidFromToken(scope.methodToken) == 0 || scope.moduleVersion == GUID{})))
+                return E_INVALIDARG;
+        }
         if (!IsSelectedProcess(request)) return E_ACCESSDENIED;
         const auto queried = runtime->QueryInterface(IID_PPV_ARGS(&info));
         if (FAILED(queried)) return queried;
@@ -164,7 +215,8 @@ public:
         if (!collector) return HRESULT_FROM_WIN32(GetLastError());
         mapping = OpenFileMappingW(FILE_MAP_WRITE, FALSE, mappingName);
         if (!mapping) return HRESULT_FROM_WIN32(GetLastError());
-        checkpoint = static_cast<Checkpoint*>(MapViewOfFile(mapping, FILE_MAP_WRITE, 0, 0, sizeof(Checkpoint)));
+        const auto mappingSize = sizeof(Checkpoint) + (scoped ? sizeof(CallProfileCoverage) : 0);
+        checkpoint = static_cast<Checkpoint*>(MapViewOfFile(mapping, FILE_MAP_WRITE, 0, 0, mappingSize));
         if (!checkpoint) return HRESULT_FROM_WIN32(GetLastError());
 
         return info->SetEventMask(COR_PRF_MONITOR_MODULE_LOADS | COR_PRF_MONITOR_JIT_COMPILATION | COR_PRF_ENABLE_REJIT);
@@ -230,7 +282,11 @@ public:
             if (!method->counter)
             {
                 const auto slot = nextCounter.fetch_add(1, std::memory_order_relaxed);
-                if (slot >= counters.size()) return S_OK;
+                if (slot >= counters.size())
+                {
+                    method->failed = true;
+                    return S_OK;
+                }
                 method->counter = &counters[slot];
             }
             counter = method->counter;
@@ -257,9 +313,7 @@ public:
             if (!method->failed && !stopping)
             {
                 method->function = function;
-                AcquireSRWLockExclusive(&counterGate);
-                method->counter->active = true;
-                ReleaseSRWLockExclusive(&counterGate);
+                method->counter->active.store(true, std::memory_order_relaxed);
             }
             else Deactivate(method->counter);
         }
@@ -303,11 +357,15 @@ private:
             info->RequestProfilerDetach(1000);
             return;
         }
+        const auto deadline = GetTickCount64() + scope.durationSeconds * 1000ULL;
         EnumerateModules();
         InterlockedExchange(&checkpoint->status, 1);
+        PublishCheckpoint();
         while (!stopping && !InterlockedCompareExchange(&checkpoint->stop, 0, 0) &&
+            (!scoped || GetTickCount64() < deadline) &&
             WaitForSingleObject(collector, 100) == WAIT_TIMEOUT)
         {
+            if (scoped && GetTickCount64() >= deadline) break;
             RequestInstrumentation();
             PublishCheckpoint();
         }
@@ -326,10 +384,7 @@ private:
 
     static void Deactivate(Counter* counter)
     {
-        if (!counter) return;
-        AcquireSRWLockExclusive(&counterGate);
-        counter->active = false;
-        ReleaseSRWLockExclusive(&counterGate);
+        if (counter) counter->active.store(false, std::memory_order_relaxed);
     }
 
     HRESULT Rewrite(ModuleID module, mdMethodDef token, ICorProfilerFunctionControl* control, Counter* counter)
@@ -389,14 +444,14 @@ private:
                 std::lock_guard lock(methodGate);
                 for (auto& method : methods)
                 {
-                    if (!method.module || method.requested || method.noInlining != noInlining) continue;
+                    if (!method.eligible || method.requested || method.noInlining != noInlining) continue;
                     method.requested = true;
                     modules[count] = method.module;
                     tokens[count++] = method.token;
                 }
             }
             if (!count) continue;
-            const auto result = noInlining ? info->RequestReJIT(count, modules.data(), tokens.data())
+            const auto result = scoped || noInlining ? info->RequestReJIT(count, modules.data(), tokens.data())
                 : info->RequestReJITWithInliners(BlockInlining, count, modules.data(), tokens.data());
             if (FAILED(result))
                 for (ULONG i = 0; i < count; ++i) ReJITError(modules[i], tokens[i], 0, result);
@@ -406,26 +461,41 @@ private:
     void PublishCheckpoint()
     {
         std::lock_guard lock(methodGate);
-        AcquireSRWLockExclusive(&counterGate);
+        const CounterBoundary boundary;
         InterlockedIncrement64(&checkpoint->revision);
         checkpoint->timestampMs = UnixTimeMilliseconds();
         std::uint32_t count = 0;
+        CallProfileCoverage coverage{};
+        coverage.limitReached = limitReached;
         for (const auto& method : methods)
         {
-            if (!method.function || !method.counter->active || method.failed) continue;
+            if (!method.module) continue;
+            if (method.eligible) ++coverage.eligible;
+            if (!method.eligible || method.failed)
+            {
+                ++coverage.skipped;
+                continue;
+            }
+            if (!method.function || !method.counter->active.load(std::memory_order_relaxed))
+            {
+                ++coverage.pending;
+                continue;
+            }
+            if (method.noInlining) ++coverage.instrumented;
+            else ++coverage.partial;
             auto& entry = checkpoint->entries[count++];
             entry.methodId = method.function;
             entry.moduleId = method.module;
             entry.moduleVersion = method.moduleVersion;
-            entry.count = method.counter->count.load(std::memory_order_relaxed);
+            entry.count = boundary.Count(method.counter);
             // Previously active inliners can execute old native code after ReJIT.
             entry.complete = method.noInlining ? 1 : 0;
             std::copy_n(method.moduleName, NameLength, entry.moduleName);
             std::copy_n(method.methodName, NameLength, entry.methodName);
         }
         checkpoint->count = count;
+        if (scoped) *reinterpret_cast<CallProfileCoverage*>(checkpoint + 1) = coverage;
         InterlockedIncrement64(&checkpoint->revision);
-        ReleaseSRWLockExclusive(&counterGate);
     }
 
     void Revert()
@@ -436,6 +506,7 @@ private:
         ULONG count = 0;
         {
             std::lock_guard lock(methodGate);
+            const CounterBoundary boundary;
             for (auto& method : methods)
             {
                 Deactivate(method.counter);
@@ -447,8 +518,30 @@ private:
         if (count) info->RequestRevert(count, modules.data(), tokens.data(), results.data());
     }
 
+    bool MatchesType(IMetaDataImport* metadata, mdTypeDef type) const
+    {
+        std::wstring_view expected(scope.typeName);
+        for (size_t depth = 0; depth < 64; ++depth)
+        {
+            wchar_t name[std::size(scope.typeName)]{};
+            if (metadata->GetTypeDefProps(type, name, static_cast<ULONG>(std::size(name)),
+                nullptr, nullptr, nullptr) != S_OK)
+                return false;
+            mdTypeDef enclosing = 0;
+            if (metadata->GetNestedClassProps(type, &enclosing) != S_OK)
+                return expected == name;
+            const auto separator = expected.find_last_of(L'+');
+            if (separator == std::wstring_view::npos || expected.substr(separator + 1) != name)
+                return false;
+            expected = expected.substr(0, separator);
+            type = enclosing;
+        }
+        return false;
+    }
+
     void SelectMethods(ModuleID module)
     {
+        if (stopping) return;
         wchar_t path[MAX_PATH]{};
         DWORD flags = 0;
         if (info->GetModuleInfo2(module, nullptr, MAX_PATH, nullptr, path, nullptr, &flags) != S_OK ||
@@ -458,7 +551,8 @@ private:
 
         const std::wstring_view name(path);
         const auto file = name.substr(name.find_last_of(L"\\/") + 1);
-        if (file.empty() || name.find(L"\\dotnet\\shared\\") != std::wstring_view::npos ||
+        if (file.empty() || (scoped && _wcsicmp(file.data(), scope.assemblyFile) != 0) ||
+            name.find(L"\\dotnet\\shared\\") != std::wstring_view::npos ||
             file == L"netstandard.dll" || file == L"mscorlib.dll" ||
             file.starts_with(L"System.") || file.starts_with(L"Microsoft.AspNetCore.") ||
             file.starts_with(L"Microsoft.Extensions."))
@@ -470,37 +564,54 @@ private:
             return;
         GUID moduleVersion{};
         if (FAILED(metadata->GetScopeProps(nullptr, 0, nullptr, &moduleVersion))) return;
+        if (scoped && scope.moduleVersion != GUID{} && scope.moduleVersion != moduleVersion) return;
+        ComPtr<IMetaDataImport2> extended;
+        if (FAILED(metadata->QueryInterface(IID_IMetaDataImport2, reinterpret_cast<void**>(extended.GetAddressOf())))) return;
 
         HCORENUM types = nullptr;
         mdTypeDef type = 0;
         ULONG fetched = 0;
         while (metadata->EnumTypeDefs(&types, &type, 1, &fetched) == S_OK && fetched != 0)
         {
-            wchar_t typeName[NameLength]{};
-            if (metadata->GetTypeDefProps(type, typeName, NameLength, nullptr, nullptr, nullptr) != S_OK ||
-                wcschr(typeName, L'`'))
-                continue;
+            if (scoped && scope.typeName[0] && !MatchesType(metadata.Get(), type)) continue;
+            bool genericType = false;
+            auto declaringType = type;
+            for (size_t depth = 0; declaringType && depth < 64; ++depth)
+            {
+                HCORENUM parameters = nullptr;
+                mdGenericParam parameter = 0;
+                ULONG genericCount = 0;
+                const auto enumerated = extended->EnumGenericParams(&parameters, declaringType, &parameter, 1, &genericCount);
+                if (parameters) extended->CloseEnum(parameters);
+                if (FAILED(enumerated) || genericCount)
+                {
+                    genericType = true;
+                    break;
+                }
+                mdTypeDef enclosing = 0;
+                declaringType = metadata->GetNestedClassProps(declaringType, &enclosing) == S_OK ? enclosing : 0;
+            }
             HCORENUM definitions = nullptr;
             mdMethodDef token = 0;
             while (metadata->EnumMethods(&definitions, type, &token, 1, &fetched) == S_OK && fetched != 0)
             {
+                if (scoped && scope.methodToken && token != scope.methodToken) continue;
                 Method method{};
                 DWORD attributes = 0, implementation = 0;
                 ULONG rva = 0;
                 PCCOR_SIGNATURE signature = nullptr;
                 ULONG signatureSize = 0;
-                if (metadata->GetMethodProps(token, nullptr, method.methodName, NameLength, nullptr,
-                    &attributes, &signature, &signatureSize, &rva, &implementation) != S_OK ||
-                    !rva || IsMdAbstract(attributes) || IsMdPinvokeImpl(attributes) ||
-                    !IsMiIL(implementation) || !IsMiManaged(implementation) || !signatureSize ||
-                    (*signature & IMAGE_CEE_CS_CALLCONV_GENERIC))
-                    continue;
+                const bool supported = !genericType && !declaringType && metadata->GetMethodProps(token, nullptr, method.methodName, NameLength, nullptr,
+                    &attributes, &signature, &signatureSize, &rva, &implementation) == S_OK;
 
                 LPCBYTE body = nullptr;
                 ULONG bodySize = 0, header = 0, code = 0;
-                if (FAILED(info->GetILFunctionBody(module, token, &body, &bodySize)) ||
-                    !GetBodyLayout(body, bodySize, header, code))
-                    continue;
+                method.eligible = supported && rva && !IsMdAbstract(attributes) && !IsMdPinvokeImpl(attributes) &&
+                    IsMiIL(implementation) && IsMiManaged(implementation) && signatureSize &&
+                    !(*signature & IMAGE_CEE_CS_CALLCONV_GENERIC) &&
+                    SUCCEEDED(info->GetILFunctionBody(module, token, &body, &bodySize)) &&
+                    GetBodyLayout(body, bodySize, header, code);
+                if (!scoped && !method.eligible) continue;
                 method.module = module;
                 method.token = token;
                 method.moduleVersion = moduleVersion;
@@ -518,11 +629,16 @@ private:
     bool RememberMethod(const Method& entry)
     {
         std::lock_guard lock(methodGate);
+        if (stopping) return false;
         if (std::ranges::any_of(methods, [&](const Method& method)
             { return method.module == entry.module && method.token == entry.token; }))
             return true;
         const auto slot = std::ranges::find_if(methods, [](const Method& method) { return !method.module; });
-        if (slot == methods.end()) return false;
+        if (slot == methods.end())
+        {
+            limitReached = true;
+            return false;
+        }
         *slot = entry;
         return true;
     }
@@ -531,6 +647,9 @@ private:
     ComPtr<CoreClrProfilerInfo10> info;
     std::mutex methodGate;
     std::array<Method, MaxMethods> methods{};
+    ScopedAttachRequest scope{};
+    bool scoped = false;
+    bool limitReached = false;
     std::atomic<bool> stopping{false};
     HANDLE collector = nullptr;
     HANDLE mapping = nullptr;

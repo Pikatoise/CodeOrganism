@@ -1,0 +1,197 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "CodeOrganism connector v1 request",
+  "oneOf": [
+    { "$ref": "#/$defs/registration" },
+    { "$ref": "#/$defs/batch" },
+    { "$ref": "#/$defs/end" }
+  ],
+  "$defs": {
+    "text": { "type": "string", "pattern": "\\S" },
+    "ms": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+    "metric": { "enum": ["cpu", "allocation", "calls"] },
+    "knownQuality": { "enum": ["estimated", "exact"] },
+    "registration": {
+      "type": "object",
+      "required": ["version", "requestId", "source", "capabilities"],
+      "properties": {
+        "version": { "const": 1 },
+        "requestId": { "$ref": "#/$defs/text" },
+        "source": {
+          "type": "object",
+          "required": ["id", "label"],
+          "properties": {
+            "id": { "$ref": "#/$defs/text" },
+            "label": { "$ref": "#/$defs/text" },
+            "target": { "type": ["string", "null"] }
+          }
+        },
+        "capabilities": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 3,
+          "items": {
+            "type": "object",
+            "required": ["metric", "unit", "method", "quality"],
+            "properties": {
+              "metric": { "$ref": "#/$defs/metric" },
+              "unit": { "enum": ["ms", "byte", "count"] },
+              "method": { "$ref": "#/$defs/text" },
+              "quality": { "$ref": "#/$defs/knownQuality" }
+            },
+            "allOf": [
+              { "if": { "properties": { "metric": { "const": "cpu" } } }, "then": { "properties": { "unit": { "const": "ms" } } } },
+              { "if": { "properties": { "metric": { "const": "allocation" } } }, "then": { "properties": { "unit": { "const": "byte" } } } },
+              { "if": { "properties": { "metric": { "const": "calls" } } }, "then": { "properties": { "unit": { "const": "count" } } } }
+            ]
+          }
+        }
+      }
+    },
+    "batch": {
+      "type": "object",
+      "required": ["sequence", "startMs", "endMs", "nodes", "relationships", "measurements", "loss"],
+      "properties": {
+        "sequence": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 },
+        "startMs": { "$ref": "#/$defs/ms" },
+        "endMs": { "$ref": "#/$defs/ms" },
+        "nodes": { "type": "array", "items": { "$ref": "#/$defs/node" } },
+        "relationships": { "type": "array", "items": { "$ref": "#/$defs/relationship" } },
+        "measurements": { "type": "array", "items": { "$ref": "#/$defs/measurement" } },
+        "loss": { "type": "array", "items": { "$ref": "#/$defs/loss" } },
+        "stackProfile": { "oneOf": [{ "$ref": "#/$defs/stacks" }, { "type": "null" }] },
+        "runtime": { "oneOf": [{ "$ref": "#/$defs/runtime" }, { "type": "null" }] },
+        "allocationProfile": { "oneOf": [{ "$ref": "#/$defs/allocations" }, { "type": "null" }] }
+      }
+    },
+    "node": {
+      "type": "object",
+      "required": ["id", "kind", "label"],
+      "properties": {
+        "id": { "$ref": "#/$defs/text" },
+        "kind": { "enum": ["module", "method", "unresolved"] },
+        "label": { "$ref": "#/$defs/text" },
+        "parentId": { "type": ["string", "null"] },
+        "library": { "type": ["string", "null"] },
+        "typeName": { "type": ["string", "null"], "maxLength": 512 },
+        "signature": { "type": ["string", "null"], "maxLength": 1024 },
+        "identity": { "oneOf": [{ "$ref": "#/$defs/identity" }, { "type": "null" }] }
+      },
+      "allOf": [
+        { "if": { "properties": { "kind": { "const": "method" } } }, "then": { "required": ["parentId"], "properties": { "parentId": { "$ref": "#/$defs/text" } } } },
+        { "if": { "properties": { "kind": { "const": "module" } } }, "then": { "properties": { "parentId": { "type": "null" } } } }
+      ]
+    },
+    "identity": {
+      "type": "object",
+      "required": ["assembly", "assemblyVersion", "culture", "publicKeyToken", "moduleVersionId", "metadataToken", "typeName", "name", "signature", "genericArity"],
+      "properties": {
+        "assembly": { "$ref": "#/$defs/text", "maxLength": 512 },
+        "assemblyVersion": { "$ref": "#/$defs/text", "maxLength": 64 },
+        "culture": { "type": "string", "maxLength": 64 },
+        "publicKeyToken": { "type": "string", "maxLength": 16 },
+        "moduleVersionId": { "type": "string", "format": "uuid" },
+        "metadataToken": { "type": "integer", "minimum": 100663297, "maximum": 117440511 },
+        "typeName": { "$ref": "#/$defs/text", "maxLength": 512 },
+        "name": { "$ref": "#/$defs/text", "maxLength": 512 },
+        "signature": { "$ref": "#/$defs/text", "maxLength": 1024 },
+        "genericArity": { "type": "integer", "minimum": 0, "maximum": 1024 }
+      }
+    },
+    "relationship": {
+      "type": "object",
+      "required": ["sourceId", "targetId", "evidence"],
+      "properties": {
+        "sourceId": { "$ref": "#/$defs/text" },
+        "targetId": { "$ref": "#/$defs/text" },
+        "evidence": { "enum": ["stack-adjacency", "instrumented-call"] }
+      }
+    },
+    "measurement": {
+      "type": "object",
+      "required": ["nodeId", "metric", "value", "quality", "complete"],
+      "properties": {
+        "nodeId": { "$ref": "#/$defs/text" },
+        "metric": { "$ref": "#/$defs/metric" },
+        "value": { "type": ["number", "null"], "minimum": 0 },
+        "quality": { "enum": ["estimated", "exact", "unavailable"] },
+        "complete": { "type": "boolean" }
+      },
+      "allOf": [
+        { "if": { "properties": { "quality": { "const": "unavailable" } } }, "then": { "properties": { "value": { "type": "null" }, "complete": { "const": false } } }, "else": { "properties": { "value": { "type": "number" } } } },
+        { "if": { "properties": { "metric": { "const": "calls" } } }, "then": { "properties": { "value": { "type": ["integer", "null"], "maximum": 9007199254740991 } } } },
+        { "if": { "properties": { "value": { "const": 0 } } }, "then": { "properties": { "complete": { "const": true } } } }
+      ]
+    },
+    "loss": {
+      "type": "object",
+      "required": ["kind"],
+      "properties": {
+        "kind": { "enum": ["source-events", "source-gap", "unresolved-attribution", "topology-limit"] },
+        "metric": { "enum": ["cpu", "allocation", "calls", null] },
+        "count": { "type": ["integer", "null"], "minimum": 0, "maximum": 9007199254740991 }
+      }
+    },
+    "stacks": {
+      "type": "object",
+      "required": ["frameIds", "stacks", "droppedSamples", "incomplete"],
+      "properties": {
+        "frameIds": { "type": "array", "minItems": 1, "maxItems": 4096, "prefixItems": [{ "type": "null" }], "items": { "type": ["string", "null"] } },
+        "stacks": { "type": "array", "maxItems": 256, "items": {
+          "type": "object", "required": ["frames", "samples"], "properties": {
+            "frames": { "type": "array", "minItems": 1, "maxItems": 128, "items": { "type": "integer", "minimum": 0, "maximum": 4095 } },
+            "samples": { "type": "integer", "minimum": 1, "maximum": 2147483647 }
+          }
+        } },
+        "droppedSamples": { "type": "integer", "minimum": 0, "maximum": 2147483647 },
+        "incomplete": { "type": "boolean" }
+      }
+    },
+    "runtime": {
+      "type": "object", "required": ["readings", "incomplete"],
+      "properties": {
+        "readings": { "type": "array", "maxItems": 64, "items": {
+          "type": "object", "required": ["counter", "timestampMs", "value"],
+          "properties": {
+            "counter": { "enum": ["exceptions", "gen0-collections", "gen1-collections", "gen2-collections", "gc-pause-ms", "heap-bytes", "thread-pool-queue", "thread-pool-threads", "monitor-contentions", "thread-pool-completed-items"] },
+            "timestampMs": { "$ref": "#/$defs/ms" },
+            "value": { "type": "number", "minimum": 0 },
+            "intervalMs": { "type": ["number", "null"], "exclusiveMinimum": 0 }
+          }
+        } },
+        "incomplete": { "type": "boolean" },
+        "events": { "type": ["array", "null"], "maxItems": 128, "items": {
+          "type": "object", "required": ["kind", "timestampMs"],
+          "properties": {
+            "kind": { "enum": ["gc-started", "gc-finished", "gc-pause", "monitor-wait"] },
+            "timestampMs": { "$ref": "#/$defs/ms" },
+            "durationMs": { "type": ["number", "null"], "exclusiveMinimum": 0 }
+          },
+          "if": { "properties": { "kind": { "enum": ["gc-pause", "monitor-wait"] } } },
+          "then": { "required": ["durationMs"], "properties": { "durationMs": { "type": "number" } } },
+          "else": { "properties": { "durationMs": { "type": "null" } } }
+        } }
+      }
+    },
+    "allocations": {
+      "type": "object", "required": ["types", "unresolvedBytes", "otherBytes", "incomplete"],
+      "properties": {
+        "types": { "type": "array", "maxItems": 24, "items": {
+          "type": "object", "required": ["typeName", "bytes"],
+          "properties": {
+            "typeName": { "$ref": "#/$defs/text", "maxLength": 256 },
+            "bytes": { "type": "number", "minimum": 0 }
+          }
+        } },
+        "unresolvedBytes": { "type": "number", "minimum": 0 },
+        "otherBytes": { "type": "number", "minimum": 0 },
+        "incomplete": { "type": "boolean" }
+      }
+    },
+    "end": {
+      "type": "object",
+      "required": ["reason"],
+      "properties": { "reason": { "enum": ["detached", "target-exited", "producer-error"] } }
+    }
+  }
+}

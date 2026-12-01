@@ -52,10 +52,27 @@
             <select id="process"><option value="">Loading processes</option></select>
           </div>
           <div><label for="pid">Or enter PID</label><input id="pid" type="number" inputmode="numeric" min="1" step="1" /></div>
+          <div>
+            <label for="diagnostic-mode">Diagnostics</label>
+            <select id="diagnostic-mode">
+              <option value="combined">CPU and allocations</option>
+              <option value="cpu">CPU only</option>
+            </select>
+          </div>
           <label class="call-profiling"><input id="profile-calls" type="checkbox" disabled /> <span>Profile method calls</span></label>
           <button id="attach" type="submit" class="primary" disabled>Attach</button>
           <button id="detach" type="button" disabled>Detach</button>
+          <fieldset id="call-scope" hidden disabled>
+            <legend>Methods to profile</legend>
+            <div><label for="call-assembly">DLL file name</label><input id="call-assembly" maxlength="259" placeholder="MyApp.dll" /></div>
+            <div><label for="call-type">Full type name (optional)</label><input id="call-type" maxlength="511" /></div>
+            <div><label for="call-mvid">Module version ID (optional)</label><input id="call-mvid" maxlength="36" /></div>
+            <div><label for="call-token">Method token (optional)</label><input id="call-token" maxlength="10" placeholder="0x06000001" /></div>
+            <div><label for="call-duration">Duration (seconds)</label><input id="call-duration" type="number" min="1" max="120" value="30" required /></div>
+            <small>Call profiling rewrites eligible methods and adds overhead.</small>
+          </fieldset>
           <p id="control-message" role="status"></p>
+          <output id="call-coverage" aria-live="polite" hidden></output>
         </form>
         <div class="map-area">
           <div id="map-content">
@@ -75,11 +92,88 @@
                 </div>
                 <button id="reset-view" type="button">Reset view</button>
                 <button id="collapse-all" type="button" disabled>Collapse all</button>
+                <button id="toggle-focus" type="button" aria-pressed="false" disabled>Focus</button>
+                <button id="toggle-filters" type="button" aria-controls="map-filters" aria-expanded="false" disabled>Code filters</button>
+                <button id="toggle-timeline" type="button" aria-controls="timeline" aria-expanded="false" disabled>Timeline</button>
+                <button id="open-stacks" type="button" aria-haspopup="dialog" disabled>Stacks</button>
+                <button id="open-recording" type="button" aria-haspopup="dialog">Recording</button>
+                <button id="open-diff" type="button" aria-haspopup="dialog">Compare</button>
+                <button id="clear-diff" type="button" hidden>Clear comparison</button>
+                <button id="exit-replay" type="button" hidden>Exit replay</button>
                 <button id="pause" type="button" disabled>Pause</button>
                 <label id="history-control" hidden><span id="history-label">Recent windows</span>
                   <select id="history-window"></select>
                 </label>
                 <button id="save-snapshot" type="button" disabled>Save snapshot</button>
+                <button id="save-map-image" type="button" disabled>Save map PNG</button>
+                <button id="save-map-svg" type="button" disabled>Save map SVG</button>
+              </div>
+              <div id="map-filters" role="group" aria-label="Code filters" hidden>
+                <label for="code-scope">Code</label>
+                <select id="code-scope">
+                  <option value="all">All code</option>
+                  <option value="application">My code</option>
+                  <option value="dependencies">Dependencies</option>
+                </select>
+                <label for="app-assemblies">My assemblies (comma-separated)</label>
+                <input id="app-assemblies" type="text" />
+                <label for="assembly-filter">Assembly</label>
+                <select id="assembly-filter"></select>
+                <label for="namespace-filter">Namespace or type prefix</label>
+                <input id="namespace-filter" type="search" />
+                <label class="check"><input id="active-filter" type="checkbox" /><span>Active only</span></label>
+                <label for="threshold-filter">Minimum rate</label>
+                <input id="threshold-filter" type="number" min="0" step="any" />
+                <span id="threshold-unit"></span>
+                <button id="reset-filters" type="button">Reset filters</button>
+                <p id="filter-status" role="status"></p>
+              </div>
+              <div id="timeline" role="group" aria-label="Timeline" hidden>
+                <div id="timeline-lanes">
+                  <div id="timeline-metrics"><span>CPU</span><span>Allocations</span><span>Calls</span></div>
+                  <canvas id="timeline-chart" width="900" height="72" aria-hidden="true"></canvas>
+                </div>
+                <label for="timeline-zoom">Windows shown</label>
+                <select id="timeline-zoom"><option>10</option><option>30</option><option selected>60</option><option hidden>300</option></select>
+                <label for="range-start">From window</label>
+                <select id="range-start"></select>
+                <label for="range-end">Through window</label>
+                <select id="range-end"></select>
+                <button id="apply-range" type="button">Show range</button>
+                <p id="timeline-status" role="status"></p>
+                <div id="runtime-counters" hidden>
+                  <h3>Process counters</h3>
+                  <p id="runtime-counter-source">System.Runtime EventCounters</p>
+                  <dl id="runtime-counter-values"></dl>
+                  <div id="runtime-events" hidden>
+                    <h3>Runtime events</h3>
+                    <p>CoreCLR EventPipe</p>
+                    <ul id="runtime-event-values"></ul>
+                  </div>
+                </div>
+                <div id="allocation-types" hidden>
+                  <h3>Allocated types</h3>
+                  <p id="allocation-type-source">Estimated rates from allocation samples</p>
+                  <dl id="allocation-type-values"></dl>
+                  <a href="https://learn.microsoft.com/dotnet/core/diagnostics/dotnet-gcdump" target="_blank" rel="noopener noreferrer">Capture a managed heap dump</a>
+                </div>
+              </div>
+              <div id="focus-controls" role="group" aria-label="Focus options" hidden>
+                <nav id="focus-trail" aria-label="Focus history"></nav>
+                <label for="focus-direction">Direction</label>
+                <select id="focus-direction">
+                  <option value="both">Both</option>
+                  <option value="incoming">Callers</option>
+                  <option value="outgoing">Callees</option>
+                </select>
+                <label for="focus-depth">Depth</label>
+                <select id="focus-depth">
+                  <option value="1">1</option>
+                  <option value="2">2</option>
+                  <option value="3">3</option>
+                </select>
+                <button id="pin-focus" type="button" aria-pressed="false">Pin focus</button>
+                <p id="focus-evidence" role="status"></p>
               </div>
             </div>
             <div class="map">
@@ -91,7 +185,7 @@
               </button>
               <p id="fullscreen-status" role="status" hidden></p>
             </div>
-            <p class="legend"><span class="pulse" aria-hidden="true"></span> <span id="metric-legend">Pulse: CPU activity</span> <span class="branch" aria-hidden="true"></span> <span id="branch-legend">Line: observed stack link</span></p>
+            <p class="legend"><span class="pulse" aria-hidden="true"></span> <span id="metric-legend">Pulse: CPU activity</span> <span class="branch" aria-hidden="true"></span> <span id="branch-legend">Line: observed stack link</span> <span id="map-limit" hidden></span><span id="diff-legend" hidden>Orange: higher rate · Blue: lower rate</span></p>
           </div>
           <div id="attach-overlay" hidden inert>
             <p id="attach-progress" role="status" tabindex="-1"><span class="attach-spinner" aria-hidden="true"></span><span>Connecting to process</span></p>
@@ -120,6 +214,7 @@
               <p id="rank-metric">CPU activity · milliseconds per second</p>
               <ol id="cpu-ranking" tabindex="0" aria-labelledby="ranking-title"></ol>
               <p id="rank-no-matches" role="status" hidden>No matching names.</p>
+              <p id="rank-limit" hidden></p>
               <p id="coverage" class="coverage"></p>
             </div>
           </details>
@@ -129,8 +224,25 @@
           <details id="details">
             <summary><h2 id="inspector-title">Inspector</h2></summary>
             <div class="panel-content" role="group" aria-labelledby="inspector-title">
-              <p id="selection-name">Select a node to inspect it.</p>
+              <p id="selection-name" tabindex="-1">Select a node to inspect it.</p>
+              <p id="selection-filtered" role="status" hidden>Selected node is hidden by code filters.</p>
+              <dl id="selection-metadata"></dl>
               <dl id="selection-values"></dl>
+              <section id="method-history" aria-labelledby="method-history-heading" hidden>
+                <h3 id="method-history-heading">Method history</h3>
+                <canvas id="method-history-chart" width="400" height="80" aria-hidden="true"></canvas>
+                <label for="method-history-cursor">History window</label>
+                <input id="method-history-cursor" type="range" min="0" value="0" />
+                <output id="method-history-reading" for="method-history-cursor" aria-live="polite"></output>
+              </section>
+              <div id="selection-relationships" hidden>
+                <h3 id="caller-heading">Callers</h3>
+                <ul id="selection-callers" aria-labelledby="caller-heading"></ul>
+                <p id="no-callers" hidden>No observed incoming relationships.</p>
+                <h3 id="callee-heading">Callees</h3>
+                <ul id="selection-callees" aria-labelledby="callee-heading"></ul>
+                <p id="no-callees" hidden>No observed outgoing relationships.</p>
+              </div>
             </div>
           </details>
         </div>
@@ -145,6 +257,71 @@
         </div>
       </aside>
     </main>
+    <dialog id="stack-explorer" aria-labelledby="stack-heading">
+      <div class="stack-toolbar">
+        <h2 id="stack-heading">Sampled stacks</h2>
+        <form method="dialog"><button type="submit">Close</button></form>
+      </div>
+      <p id="stack-coverage"></p>
+      <div class="stack-toolbar">
+        <label for="stack-search">Find frame</label>
+        <input id="stack-search" type="search" />
+        <button id="reset-stacks" type="button">Reset zoom</button>
+        <button id="inspect-stack-frame" type="button" disabled>Inspect frame</button>
+        <button id="save-speedscope" type="button" disabled>Export speedscope</button>
+      </div>
+      <h3 id="flame-title">Flame graph</h3>
+      <div id="flame-graph" aria-labelledby="flame-title" role="group"></div>
+      <h3 id="hot-path-title">Hot paths</h3>
+      <ol id="hot-paths" aria-labelledby="hot-path-title"></ol>
+    </dialog>
+    <dialog id="diff-dialog" aria-labelledby="diff-heading">
+      <div class="stack-toolbar">
+        <h2 id="diff-heading">Compare windows</h2>
+        <form method="dialog"><button type="submit">Close</button></form>
+      </div>
+      <div class="diff-controls">
+        <label for="diff-baseline">Baseline window</label>
+        <select id="diff-baseline"></select>
+        <label for="diff-baseline-file">Load baseline snapshot</label>
+        <input id="diff-baseline-file" type="file" accept=".json" />
+        <label for="diff-current">Current window</label>
+        <select id="diff-current"></select>
+        <label for="diff-current-file">Load current snapshot</label>
+        <input id="diff-current-file" type="file" accept=".json" />
+        <label for="diff-metric">Metric</label>
+        <select id="diff-metric"><option value="cpu">CPU</option><option value="allocation">Allocations</option><option value="calls">Calls</option></select>
+        <label for="diff-sort">Sort by</label>
+        <select id="diff-sort"><option value="magnitude">Absolute change</option><option value="increase">Largest increase</option><option value="decrease">Largest decrease</option></select>
+        <label for="diff-filter">Filter methods</label>
+        <input id="diff-filter" type="search" />
+      </div>
+      <p id="diff-status" role="status"></p>
+      <div class="stack-toolbar">
+        <button id="diff-map" type="button" disabled>Show changes on map</button>
+        <button id="diff-export" type="button" disabled>Export comparison</button>
+      </div>
+      <div class="diff-results">
+        <table>
+          <thead><tr><th scope="col">Method</th><th scope="col">Baseline</th><th scope="col">Current</th><th scope="col">Change</th><th scope="col">Relative</th></tr></thead>
+          <tbody id="diff-rows"></tbody>
+        </table>
+      </div>
+    </dialog>
+    <dialog id="recording-dialog" aria-labelledby="recording-heading">
+      <div class="stack-toolbar">
+        <h2 id="recording-heading">Recording</h2>
+        <form method="dialog"><button type="submit">Close</button></form>
+      </div>
+      <label class="check"><input id="redact-recording" type="checkbox" checked /> <span>Redact method, assembly and process names</span></label>
+      <div class="stack-toolbar">
+        <button id="start-recording" type="button" disabled>Start recording</button>
+        <button id="stop-recording" type="button" disabled>Stop and save</button>
+      </div>
+      <label for="open-session">Open recording</label>
+      <input id="open-session" type="file" accept=".cosession,.json" />
+      <p id="recording-status" role="status"></p>
+    </dialog>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

@@ -6,6 +6,15 @@ if (args is ["--calls"] or ["--calls", "--repeat"])
     return await CallScenario.RunAsync(args.Length == 2);
 }
 
+if (args is ["--profiler-validation"])
+    return await NativeProfilerScenario.RunAsync();
+
+if (args is ["--wait-validation"])
+    return await WaitScenario.RunAsync();
+
+if (args is ["--allocation-benchmark"])
+    return await AllocationScenario.BenchmarkAsync();
+
 if (args is ["--benchmark", _, ..] && args.Length is 2 or 3 &&
     int.TryParse(args[1], out var blocks) && blocks > 0 &&
     (args.Length == 2 || args[2] == "--pipe"))

@@ -1,13 +1,28 @@
+using System.ComponentModel;
+using System.Diagnostics;
 using System.Net;
 using CodeOrganism.Host;
 using CodeOrganism.Protocol;
 using Microsoft.Extensions.FileProviders;
+using Microsoft.AspNetCore.Hosting.Server;
+using Microsoft.AspNetCore.Hosting.Server.Features;
 
+const string openBrowserOption = "--open-browser";
 var grantExternal = args.Contains(ConnectorAuthorization.GrantOption, StringComparer.Ordinal);
-var builder = WebApplication.CreateBuilder(args.Where(arg => arg != ConnectorAuthorization.GrantOption).ToArray());
-builder.WebHost.ConfigureKestrel(options => options.Listen(IPAddress.Loopback, 0));
+var openBrowser = args.Contains(openBrowserOption, StringComparer.Ordinal);
+var builder = WebApplication.CreateBuilder(args
+    .Where(arg => arg != ConnectorAuthorization.GrantOption && arg != openBrowserOption).ToArray());
+var containerPort = Environment.GetEnvironmentVariable("CODEORGANISM_CONTAINER_PORT");
+var port = 0;
+if (containerPort is not null && (!int.TryParse(containerPort, out port) || port is < 1024 or > 65535))
+    throw new InvalidOperationException("CODEORGANISM_CONTAINER_PORT must be a port from 1024 to 65535.");
+builder.WebHost.ConfigureKestrel(options =>
+{
+    if (containerPort is null) options.Listen(IPAddress.Loopback, 0);
+    else options.ListenAnyIP(port);
+});
 
-var limits = new ConnectorLimits(256 * 1024, 2_000, 6_000, 100, 10_000);
+var limits = new ConnectorLimits(256 * 1024, 12_000, 36_000, 100, 10_000);
 var credential = new ConnectorAuthorization(grantExternal,
     Environment.GetEnvironmentVariable(ConnectorAuthorization.TokenEnvironmentVariable));
 if (credential.GeneratedExternalToken is { } externalToken)
@@ -56,5 +71,23 @@ new ConnectorEndpoints(store, limits, credential).Map(app);
 var supervisor = new FirstPartyConnector(FirstPartyConnector.FindExecutable(app.Environment), credential.FirstPartyToken, store);
 new LocalViewControl(supervisor).Map(app);
 app.Lifetime.ApplicationStopping.Register(supervisor.Detach);
-app.MapGet("/api/view/v1/events", (HttpContext context) => SnapshotStream.WriteAsync(context, store));
-app.Run();
+app.MapGet("/api/view/v1/events", (HttpContext context) =>
+    SnapshotStream.WriteAsync(context, store, app.Lifetime.ApplicationStopping));
+if (openBrowser)
+{
+    app.Lifetime.ApplicationStarted.Register(() =>
+    {
+        var addresses = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>();
+        var address = addresses?.Addresses.FirstOrDefault(value => value.StartsWith("http://127.0.0.1:", StringComparison.Ordinal));
+        if (address is null) return;
+
+        try { Process.Start(new ProcessStartInfo(address) { UseShellExecute = true })?.Dispose(); }
+        catch (Exception error) when (error is Win32Exception or InvalidOperationException)
+        {
+            app.Logger.LogWarning("Open {Address} in your browser. The system could not open it automatically.", address);
+        }
+    });
+}
+
+try { await app.RunAsync(); }
+finally { await supervisor.WaitForExitAsync(); }

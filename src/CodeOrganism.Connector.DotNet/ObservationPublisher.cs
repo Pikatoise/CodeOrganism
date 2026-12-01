@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Net;
 using System.Runtime.Versioning;
+using System.Text.Json;
 using CodeOrganism.CallProbes;
 using CodeOrganism.Protocol;
 using Microsoft.Diagnostics.NETCore.Client;
@@ -11,10 +12,11 @@ public static class ObservationPublisher
 {
     public static async Task<CpuCaptureResult> RunAsync(ConnectorClient client, int pid, DateTime startUtc, CancellationToken stop,
         Func<int, Func<ConnectorBatch, CancellationToken, Task>, CancellationToken, Task<CpuCaptureResult>>? collect = null,
-        bool includeAllocations = false, string? callMeasurementMethod = null)
+        bool includeAllocations = false, string? callMeasurementMethod = null,
+        string cpuMeasurementMethod = "windows-etw-on-cpu-sampling")
     {
         using var target = Process.GetProcessById(pid);
-        var cpu = new MetricCapability(Metric.Cpu, "ms", "windows-etw-on-cpu-sampling", Quality.Estimated);
+        var cpu = new MetricCapability(Metric.Cpu, "ms", cpuMeasurementMethod, Quality.Estimated);
         MetricCapability[] capabilities = includeAllocations
             ? [cpu, new(Metric.Allocation, "byte", AllocationCollector.MeasurementMethod, Quality.Estimated)]
             : [cpu];
@@ -63,7 +65,7 @@ public static class ObservationPublisher
                 var wait = TimeSpan.FromMilliseconds(session.Limits.MinIntervalMs + 15) - Stopwatch.GetElapsedTime(accepted);
                 if (wait > TimeSpan.Zero) await Task.Delay(wait, active);
             }
-            var published = await client.PublishAsync(session.SessionId, batch, active);
+            var published = await client.PublishAsync(session.SessionId, FitBatch(batch, session.Limits.MaxBatchBytes), active);
             if (published.IsSuccess) lastAccepted = Stopwatch.GetTimestamp();
             else if (published.Status != HttpStatusCode.TooManyRequests && (int)published.Status < 500)
                 throw ConnectionError(published);
@@ -89,13 +91,15 @@ public static class ObservationPublisher
     {
         var index = new ManagedCodeIndex();
         var buffer = new CpuBatchBuffer(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), index, includeAllocations,
-            profilerCalls: profilerNonce.HasValue);
+            profilerCalls: profilerNonce.HasValue, collectRuntime: includeAllocations);
         using var profiler = OperatingSystem.IsWindows() && profilerNonce is { } nonce ? OpenProfilerReader(nonce) : null;
         using var captureStop = CancellationTokenSource.CreateLinkedTokenSource(stop);
         var capture = Task.Factory.StartNew(
             () => CpuCollector.Capture(pid, startUtc, buffer.Add, captureStop.Token, buffer.Add, index),
             CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
         var allocations = includeAllocations ? CollectAllocationsAsync() : Task.CompletedTask;
+        var runtime = includeAllocations
+            ? RuntimeCounters.CaptureAsync(pid, buffer.Add, buffer.MarkRuntimeLoss, captureStop.Token, buffer.Add) : Task.CompletedTask;
         try
         {
             using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(cadence));
@@ -116,7 +120,7 @@ public static class ObservationPublisher
                 try { await capture; }
                 catch (OperationCanceledException) when (captureStop.IsCancellationRequested) { }
             }
-            await allocations;
+            await Task.WhenAll(allocations, runtime);
         }
 
         async Task CollectAllocationsAsync()
@@ -151,10 +155,28 @@ public static class ObservationPublisher
 
     private static InvalidOperationException ConnectionError(ConnectorReply reply) =>
         new($"The local visualizer rejected the connector request ({(int)reply.Status}, {reply.Error?.Code ?? "unknown"}).");
+
+    private static ConnectorBatch FitBatch(ConnectorBatch batch, int maxBytes)
+    {
+        if (JsonSerializer.SerializeToUtf8Bytes(batch, ConnectorMessages.Json).Length <= maxBytes) return batch;
+        batch = batch with { Nodes = [.. batch.Nodes.Select(node => node with { TypeName = null, Signature = null, Identity = null })] };
+        if (batch.StackProfile is { } profile &&
+            JsonSerializer.SerializeToUtf8Bytes(batch, ConnectorMessages.Json).Length > maxBytes)
+        {
+            batch = batch with
+            {
+                StackProfile = new([null], [], profile.DroppedSamples + profile.Stacks.Sum(stack => stack.Samples), true)
+            };
+        }
+        if (batch.Runtime is { Events.Length: > 0 } runtime &&
+            JsonSerializer.SerializeToUtf8Bytes(batch, ConnectorMessages.Json).Length > maxBytes)
+            batch = batch with { Runtime = runtime with { Events = [], Incomplete = true } };
+        return batch;
+    }
 }
 
 public sealed class CpuBatchBuffer(long epochMs, ManagedCodeIndex? code = null, bool discoverCalls = false,
-    bool profilerCalls = false)
+    bool profilerCalls = false, bool collectRuntime = false, int settlingDelayMs = 1_600)
 {
     private const int MaxBufferedEvents = 12_000;
     private const int MaxNodesPerBatch = 300;
@@ -163,6 +185,8 @@ public sealed class CpuBatchBuffer(long epochMs, ManagedCodeIndex? code = null, 
     private readonly List<CpuSample> samples = [];
     private readonly List<CpuStack> stacks = [];
     private readonly List<AllocationSample> allocations = [];
+    private readonly List<RuntimeCounterReading> runtimeCounters = [];
+    private readonly List<RuntimeEvent> runtimeEvents = [];
     private readonly List<CallCheckpoint> checkpoints = [];
     private readonly Dictionary<long, (string ModuleId, string ModuleName)> probeModules = new();
     private CallCheckpoint? latestCheckpoint;
@@ -172,6 +196,7 @@ public sealed class CpuBatchBuffer(long epochMs, ManagedCodeIndex? code = null, 
     private long sequence;
     private long dropped;
     private bool allocationLoss;
+    private bool runtimeLoss;
 
     public void Add(EntryCounters.Checkpoint checkpoint) => Add(CallCollector.FromProbe(checkpoint));
 
@@ -208,6 +233,34 @@ public sealed class CpuBatchBuffer(long epochMs, ManagedCodeIndex? code = null, 
             allocationLoss = true;
     }
 
+    public void MarkRuntimeLoss()
+    {
+        lock (gate)
+            runtimeLoss = true;
+    }
+
+    public void Add(RuntimeCounterReading reading)
+    {
+        lock (gate)
+        {
+            if (reading.TimestampMs - epochMs < end || runtimeCounters.Count >= 64)
+                runtimeLoss = true;
+            else
+                runtimeCounters.Add(reading);
+        }
+    }
+
+    public void Add(RuntimeEvent entry)
+    {
+        lock (gate)
+        {
+            if (entry.TimestampMs - epochMs < end || runtimeEvents.Count >= 128)
+                runtimeLoss = true;
+            else
+                runtimeEvents.Add(entry);
+        }
+    }
+
     public void Add(CpuSample sample)
     {
         lock (gate)
@@ -238,6 +291,7 @@ public sealed class CpuBatchBuffer(long epochMs, ManagedCodeIndex? code = null, 
         CpuSample[] ready;
         CpuStack[] walks;
         AllocationSample[] allocated;
+        RuntimeWindow? runtime = null;
         CallCheckpoint? baseline = null, boundary = null, probeIdentity = null;
         bool hasCalls;
         bool allocationsIncomplete;
@@ -245,7 +299,7 @@ public sealed class CpuBatchBuffer(long epochMs, ManagedCodeIndex? code = null, 
         lock (gate)
         {
             // Allow modest reordering. The wall clock also advances an idle source's heartbeat.
-            var watermark = Math.Max(newest - 150, now - 1_600) - epochMs;
+            var watermark = Math.Max(newest - 150, now - settlingDelayMs) - epochMs;
             hasCalls = latestCheckpoint is not null;
             if (discoverCalls && !hasCalls && now - epochMs < 3_000)
                 return null;
@@ -289,6 +343,16 @@ public sealed class CpuBatchBuffer(long epochMs, ManagedCodeIndex? code = null, 
             samples.RemoveAll(x => x.TimestampMs - epochMs < through);
             stacks.RemoveAll(x => x.TimestampMs - epochMs < through);
             allocations.RemoveAll(x => x.TimestampMs - epochMs < through);
+            if (collectRuntime)
+            {
+                runtime = new([.. runtimeCounters.Where(x => x.TimestampMs - epochMs < through)
+                    .Select(x => x with { TimestampMs = x.TimestampMs - epochMs })], runtimeLoss,
+                    [.. runtimeEvents.Where(x => x.TimestampMs - epochMs < through)
+                        .Select(x => x with { TimestampMs = x.TimestampMs - epochMs })]);
+                runtimeCounters.RemoveAll(x => x.TimestampMs - epochMs < through);
+                runtimeEvents.RemoveAll(x => x.TimestampMs - epochMs < through);
+                runtimeLoss = false;
+            }
         }
 
         var nodes = new Dictionary<string, GraphNode>(StringComparer.Ordinal);
@@ -344,13 +408,16 @@ public sealed class CpuBatchBuffer(long epochMs, ManagedCodeIndex? code = null, 
             totals[key] = totals.GetValueOrDefault(key) + value;
         }
 
+        var stackStore = new WindowStacks();
         foreach (var walk in walks)
         {
-            for (var i = 1; i < walk.Frames.Length; i++)
+            var path = new string?[walk.Frames.Length];
+            for (var i = 0; i < walk.Frames.Length; i++)
+                path[i] = walk.Frames[^(i + 1)] is { } method ? Include(method) : null;
+            stackStore.Add(path);
+            for (var i = 1; i < path.Length; i++)
             {
-                if (walk.Frames[i] is not { } caller || walk.Frames[i - 1] is not { } callee ||
-                    Include(caller) is not { } fromId || Include(callee) is not { } toId)
-                    continue;
+                if (path[i - 1] is not { } fromId || path[i] is not { } toId) continue;
 
                 if (edges.Count < MaxEdgesPerBatch)
                     edges.Add(new(fromId, toId, Evidence.StackAdjacency));
@@ -374,16 +441,19 @@ public sealed class CpuBatchBuffer(long epochMs, ManagedCodeIndex? code = null, 
 
         var observations = totals.Select(x => new Observation(x.Key.Node, x.Key.Metric, x.Value, Quality.Estimated,
             x.Key.Metric == Metric.Allocation ? !allocationsIncomplete : lost == 0)).ToArray();
-        return new(next, from, through, [.. nodes.Values], [.. edges], [.. observations, .. calls], [.. loss]);
+        var profile = walks.Length > 0 ? stackStore.Build(lost > 0 || truncated) : null;
+        var allocationProfile = collectRuntime ? SummarizeAllocationTypes(allocated, allocationsIncomplete) : null;
+        return new(next, from, through, [.. nodes.Values], [.. edges], [.. observations, .. calls], [.. loss], runtime,
+            profile, allocationProfile);
 
         string? Include(CpuMethod method)
         {
             if (probeModules.TryGetValue(method.MethodId, out var probe))
-                return IncludeMethod(probe.ModuleId, probe.ModuleName, method.MethodId, method.Name, method.Library);
+                return IncludeMethod(probe.ModuleId, probe.ModuleName, method.MethodId, method.Name, method.Library, method);
 
             var moduleName = method.ModuleName ?? (string.IsNullOrWhiteSpace(method.TypeName)
                 ? "Managed module" : method.TypeName.Split('.')[0]);
-            return IncludeMethod($"{method.ModuleId:x}", moduleName, method.MethodId, method.Name, method.Library);
+            return IncludeMethod($"{method.ModuleId:x}", moduleName, method.MethodId, method.Name, method.Library, method);
         }
 
         string? IncludeProbe(CallReading entry)
@@ -392,7 +462,7 @@ public sealed class CpuBatchBuffer(long epochMs, ManagedCodeIndex? code = null, 
             {
                 var resolved = code?.FindMethod(entry.MethodId);
                 return IncludeMethod($"{module:x}", entry.ModuleName, entry.MethodId,
-                    resolved?.Name ?? entry.MethodName, resolved?.Library);
+                    resolved?.Name ?? entry.MethodName, resolved?.Library, resolved);
             }
             if (probeModules.TryGetValue(entry.MethodId, out var probe))
                 return IncludeMethod(probe.ModuleId, probe.ModuleName, entry.MethodId, entry.MethodName, null);
@@ -406,7 +476,8 @@ public sealed class CpuBatchBuffer(long epochMs, ManagedCodeIndex? code = null, 
             return IncludeMethod(moduleId, entry.ModuleName, entry.MethodId, entry.MethodName, null);
         }
 
-        string? IncludeMethod(string moduleKey, string moduleName, long methodId, string methodName, string? library)
+        string? IncludeMethod(string moduleKey, string moduleName, long methodId, string methodName, string? library,
+            CpuMethod? metadata = null)
         {
             var moduleId = $"module-{moduleKey}";
             var id = $"method-{moduleKey}-{methodId:x}";
@@ -420,10 +491,31 @@ public sealed class CpuBatchBuffer(long epochMs, ManagedCodeIndex? code = null, 
 
             nodes.TryAdd(moduleId, new(moduleId, NodeKind.Module, ShortLabel(moduleName), Library: library));
             var methodLabel = string.IsNullOrWhiteSpace(methodName) ? id : methodName;
-            nodes.Add(id, new(id, NodeKind.Method, ShortLabel(methodLabel), moduleId));
+            nodes.Add(id, new(id, NodeKind.Method, ShortLabel(methodLabel), moduleId,
+                TypeName: BoundedMetadata(metadata?.TypeName, 512), Signature: BoundedMetadata(metadata?.Signature, 1_024),
+                Identity: metadata is not null ? code?.Identity(metadata) : null));
             return id;
         }
     }
 
     private static string ShortLabel(string value) => value.Length > 96 ? value[..96] : value;
+    private static string? BoundedMetadata(string? value, int limit) =>
+        string.IsNullOrWhiteSpace(value) || value.Length > limit ? null : value;
+
+    private static AllocationProfile SummarizeAllocationTypes(AllocationSample[] samples, bool incomplete)
+    {
+        var byType = new Dictionary<string, double>(StringComparer.Ordinal);
+        double unresolved = 0, other = 0;
+        foreach (var sample in samples)
+        {
+            if (sample.Bytes <= 0) continue;
+            if (BoundedMetadata(sample.TypeName, 256) is not { } name) unresolved += sample.Bytes;
+            else if (byType.Count < 256 || byType.ContainsKey(name))
+                byType[name] = byType.GetValueOrDefault(name) + sample.Bytes;
+            else other += sample.Bytes;
+        }
+        var types = byType.OrderByDescending(row => row.Value).ThenBy(row => row.Key, StringComparer.Ordinal).ToArray();
+        return new([.. types.Take(24).Select(row => new AllocationTypeReading(row.Key, row.Value))],
+            unresolved, other + types.Skip(24).Sum(row => row.Value), incomplete);
+    }
 }

@@ -1,4 +1,6 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
+using System.Globalization;
 using CodeOrganism.Protocol;
 
 namespace CodeOrganism.Host;
@@ -10,10 +12,16 @@ public sealed record MapSnapshot(
     string SessionId, long Version, SessionStatus State, ConnectorSource Source, MetricCapability[] Capabilities,
     long? StartMs, long? EndMs, GraphNode[] Nodes, GraphRelationship[] Relationships, Observation[] Measurements,
     MeasurementLoss[] Loss, long Gaps, DateTimeOffset LastUpdate, string? EndReason, MethodPeak[] MethodPeaks,
-    ModuleReading[] ModuleLatest);
+    ModuleReading[] ModuleLatest,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] RuntimeWindow? Runtime = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] StackProfile? StackProfile = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] AllocationProfile? AllocationProfile = null);
 
 public static class SnapshotStream
 {
+    private sealed record WindowDelta(long BaseVersion, MapSnapshot Window, GraphNode[] NodeUpdates,
+        GraphRelationship[] RelationshipAdditions, bool ReuseMethodPeaks, bool ReuseModuleLatest);
+
     public static Observation[] WithRollups(IEnumerable<GraphNode> nodes, List<Observation> observations, List<MeasurementLoss> loss)
     {
         var nodeIndex = nodes.ToDictionary(x => x.Id, StringComparer.Ordinal);
@@ -57,26 +65,38 @@ public static class SnapshotStream
         return new(id, metric, total, quality, complete);
     }
 
-    public static async Task WriteAsync(HttpContext context, SessionStore store)
+    public static async Task WriteAsync(HttpContext context, SessionStore store, CancellationToken shutdown = default)
     {
         var response = context.Response;
-        var stop = context.RequestAborted;
+        using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted, shutdown);
+        var stop = lifetime.Token;
         response.ContentType = "text/event-stream";
         response.Headers.CacheControl = "no-store";
-        var previous = (Session: (string?)null, Version: 0L);
+        var useDelta = context.Request.Query["format"] == "delta";
+        var (session, version) = useDelta ? ParseCursor(context.Request.Headers["Last-Event-ID"].ToString()) : (null, 0L);
+        var backfill = useDelta && session is null && context.Request.Query["history"] == "1";
+        MapSnapshot? previous = null;
 
         try
         {
             await response.WriteAsync(": connected\n\n", stop);
             while (!stop.IsCancellationRequested)
             {
-                var read = store.Read();
-                if (read.Snapshot is { } snapshot && previous != (snapshot.SessionId, snapshot.Version))
+                var read = useDelta ? store.Read(session, version, backfill) : store.Read();
+                if (read.Snapshot is { } snapshot &&
+                    (session != snapshot.SessionId || version != snapshot.Version))
                 {
-                    var json = JsonSerializer.Serialize(snapshot, ConnectorMessages.Json);
-                    await response.WriteAsync($"event: snapshot\ndata: {json}\n\n", stop);
+                    var baseline = useDelta && previous?.SessionId == snapshot.SessionId ? previous : null;
+                    var kind = baseline is null ? "snapshot" : "window";
+                    var json = Encode(snapshot, baseline);
+                    var id = useDelta ? $"id: {snapshot.SessionId}:{snapshot.Version.ToString(CultureInfo.InvariantCulture)}\n" : "";
+                    await response.WriteAsync($"{id}event: {kind}\ndata: {json}\n\n", stop);
                     await response.Body.FlushAsync(stop);
-                    previous = (snapshot.SessionId, snapshot.Version);
+                    previous = snapshot;
+                    session = snapshot.SessionId;
+                    version = snapshot.Version;
+                    backfill = false;
+                    if (useDelta) continue;
                 }
 
                 try
@@ -92,7 +112,43 @@ public static class SnapshotStream
         }
         catch (OperationCanceledException) when (stop.IsCancellationRequested)
         {
-            // The browser disconnected.
+            // The browser disconnected or the host is shutting down.
         }
+    }
+
+    internal static string Encode(MapSnapshot snapshot, MapSnapshot? baseline) => baseline is null
+        ? JsonSerializer.Serialize(snapshot, ConnectorMessages.Json)
+        : JsonSerializer.Serialize(CreateDelta(baseline, snapshot), ConnectorMessages.Json);
+
+    private static (string? Session, long Version) ParseCursor(string value)
+    {
+        if (value.Length is > 33 and <= 52 && value[32] == ':' &&
+            Guid.TryParseExact(value.AsSpan(0, 32), "N", out _) &&
+            long.TryParse(value.AsSpan(33), NumberStyles.None, CultureInfo.InvariantCulture, out var version) && version > 0)
+            return (value[..32], version);
+        return (null, 0);
+    }
+
+    private static WindowDelta CreateDelta(MapSnapshot previous, MapSnapshot current)
+    {
+        GraphNode[] updates = ReferenceEquals(previous.Nodes, current.Nodes) ? [] : ChangedNodes(previous.Nodes, current.Nodes);
+        GraphRelationship[] additions = ReferenceEquals(previous.Relationships, current.Relationships) ? [] :
+            [.. current.Relationships.Except(previous.Relationships)];
+        var reusePeaks = ReferenceEquals(previous.MethodPeaks, current.MethodPeaks);
+        var reuseModules = ReferenceEquals(previous.ModuleLatest, current.ModuleLatest);
+        var window = current with
+        {
+            Nodes = [],
+            Relationships = [],
+            MethodPeaks = reusePeaks ? [] : current.MethodPeaks,
+            ModuleLatest = reuseModules ? [] : current.ModuleLatest
+        };
+        return new(previous.Version, window, updates, additions, reusePeaks, reuseModules);
+    }
+
+    private static GraphNode[] ChangedNodes(GraphNode[] previous, GraphNode[] current)
+    {
+        var index = previous.ToDictionary(node => node.Id, StringComparer.Ordinal);
+        return [.. current.Where(node => node != index.GetValueOrDefault(node.Id))];
     }
 }

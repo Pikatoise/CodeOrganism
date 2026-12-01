@@ -1,16 +1,15 @@
 using System.Diagnostics;
-using Microsoft.Diagnostics.Tracing;
 using Microsoft.Diagnostics.Tracing.Parsers;
-using Microsoft.Diagnostics.Tracing.Parsers.Clr;
 using Microsoft.Diagnostics.Tracing.Session;
 
 namespace CodeOrganism.Connector.DotNet;
 
 public sealed record CpuMethod(long ModuleId, long MethodId, string Name, string TypeName, string Signature,
-    string? ModuleName = null, string? Library = null);
+    string? ModuleName = null, string? Library = null, int MetadataToken = 0);
 public sealed record CpuSample(long TimestampMs, CpuMethod? Method, double CpuMilliseconds);
 public sealed record CpuStack(long TimestampMs, CpuMethod?[] Frames);
-public sealed record CpuCaptureResult(int Samples, int StackWalks, int LostEvents, bool TargetExited, bool MetadataTruncated);
+public sealed record CpuCaptureResult(int Samples, int StackWalks, int LostEvents, bool TargetExited, bool MetadataTruncated,
+    double? ObservedSampleIntervalMs = null);
 
 public static class CpuCollector
 {
@@ -50,18 +49,10 @@ public static class CpuCollector
             var index = code ?? new ManagedCodeIndex();
             var samples = 0;
             var stackWalks = 0;
-            var runtime = source.Clr;
-            runtime.LoaderModuleLoad += IndexModule;
-            runtime.MethodLoadVerbose += IndexMethod;
-            runtime.MethodUnloadVerbose += data =>
-            {
-                if (data.ProcessID == processId)
-                    index.RemoveMethod((ulong)data.MethodStartAddress, data.MethodID);
-            };
-            var rundown = new ClrRundownTraceEventParser(source);
-            rundown.LoaderModuleDCStart += IndexModule;
-            rundown.MethodDCStartVerbose += IndexMethod;
+            double? observedSampleInterval = null;
 
+            source.Kernel.PerfInfoCollectionStart += entry => ObserveInterval(entry.SampleSource, entry.NewInterval);
+            source.Kernel.PerfInfoSetInterval += entry => ObserveInterval(entry.SampleSource, entry.NewInterval);
             source.Kernel.PerfInfoSample += sample =>
             {
                 if (halt.IsCancellationRequested || sample.ProcessID != processId || sample.NonProcess)
@@ -70,7 +61,7 @@ public static class CpuCollector
                 samples++;
                 var method = index.Resolve((ulong)sample.InstructionPointer);
                 var timestamp = new DateTimeOffset(sample.TimeStamp).ToUnixTimeMilliseconds();
-                publish(new(timestamp, method, Math.Max(1, sample.Count) * (double)SampleIntervalMs));
+                publish(new(timestamp, method, Math.Max(1, sample.Count) * (observedSampleInterval ?? SampleIntervalMs)));
             };
             source.Kernel.StackWalkStack += stack =>
             {
@@ -78,7 +69,7 @@ public static class CpuCollector
                     return;
 
                 stackWalks++;
-                if (publishStack is null || stack.FrameCount < 2)
+                if (publishStack is null || stack.FrameCount < 1)
                     return;
 
                 var frames = new CpuMethod?[stack.FrameCount];
@@ -90,32 +81,21 @@ public static class CpuCollector
                 publishStack(new(timestamp, frames));
             };
 
-            var options = new TraceEventProviderOptions { ProcessIDFilter = [processId] };
-            trace.EnableProvider(ClrTraceEventParser.ProviderGuid, TraceEventLevel.Verbose,
-                (ulong)(ClrTraceEventParser.Keywords.Jit | ClrTraceEventParser.Keywords.Loader), options);
-            trace.EnableProvider(ClrRundownTraceEventParser.ProviderGuid, TraceEventLevel.Verbose,
-                (ulong)(ClrRundownTraceEventParser.Keywords.Jit | ClrRundownTraceEventParser.Keywords.Loader |
-                    ClrRundownTraceEventParser.Keywords.StartEnumeration), options);
+            index.Track(trace, source, processId, halt.Token);
 
             if (!halt.IsCancellationRequested)
                 source.Process();
 
-            return new(samples, stackWalks, Math.Max(source.EventsLost, trace.EventsLost), target.HasExited, index.Truncated);
+            return new(samples, stackWalks, Math.Max(source.EventsLost, trace.EventsLost), target.HasExited, index.Truncated,
+                observedSampleInterval);
 
-            void IndexModule(ModuleLoadUnloadTraceData data)
+            void ObserveInterval(int sourceId, int interval100Ns)
             {
-                if (data.ProcessID == processId)
-                    index.AddModule(data.ModuleID, data.ModuleILPath);
+                // The timer source reports its interval in 100 ns units. Other sources report counters.
+                if (sourceId == 0 && interval100Ns is > 0 and <= 10_000_000)
+                    observedSampleInterval = interval100Ns / 10_000d;
             }
 
-            void IndexMethod(MethodLoadUnloadVerboseTraceData data)
-            {
-                if (halt.IsCancellationRequested || data.ProcessID != processId || data.MethodSize <= 0)
-                    return;
-
-                index.AddMethod((ulong)data.MethodStartAddress, data.MethodSize,
-                    new(data.ModuleID, data.MethodID, data.MethodName, data.MethodNamespace, data.MethodSignature));
-            }
         }
         finally
         {

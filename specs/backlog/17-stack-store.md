@@ -1,6 +1,6 @@
 # 17. Stack Store and edge metrics
 
-**Stage:** 3 · **Priority:** P1 · **Complexity:** High · **Status:** Proposed
+**Stage:** 3 · **Priority:** P1 · **Complexity:** High · **Status:** Complete
 
 ## Problem and objective
 Observed adjacency sets cannot reconstruct paths or exact per-edge calls.
@@ -9,9 +9,11 @@ Observed adjacency sets cannot reconstruct paths or exact per-edge calls.
 Introduce interned frame IDs and a stack trie or stack-to-weight dictionary per window with bounded retention. Keep sampled edge weight separate from verified instrumented call counts; include provenance and loss.
 
 ## Acceptance criteria
-- [ ] Fixture reconstructs observed paths without inventing sequences; test memory/cardinality limits and overflow; v1 remains functional.
-- [ ] Add tests for the main workflow, error handling and regressions.
-- [ ] Update documentation and record verified limitations.
+- [x] Fixture reconstructs observed paths without inventing sequences; test memory/cardinality limits and overflow; v1 remains functional.
+- [x] Add tests for the main workflow, error handling and regressions.
+- [x] Update documentation and record verified limitations.
+
+See the [verified workflow](../001-live-runtime-map/validation/advanced-diagnostics.md#sampled-stacks).
 
 ## Dependencies
 11, 13

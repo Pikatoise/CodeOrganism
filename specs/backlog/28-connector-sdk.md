@@ -1,6 +1,6 @@
 # 28. Connector SDK and ecosystem
 
-**Stage:** 5 · **Priority:** P2 · **Complexity:** Medium · **Status:** Proposed
+**Stage:** 5 · **Priority:** P2 · **Complexity:** Medium · **Status:** Complete for v1
 
 ## Problem and objective
 Public v1 contract and PowerShell example already exist.
@@ -9,9 +9,11 @@ Public v1 contract and PowerShell example already exist.
 Provide C# SDK, language-neutral JSON schema, version negotiation, capability registry, synthetic connector example, documentation and conformance tests. Preserve compatibility or publish a new contract version.
 
 ## Acceptance criteria
-- [ ] New author can publish one metric from docs; unavailable metrics visible; retries/auth/limits tested; examples run offline.
-- [ ] Add tests for the main workflow, error handling and regressions.
-- [ ] Update documentation and record verified limitations.
+- [x] New author can publish one metric from docs; unavailable metrics visible; retries/auth/limits tested; examples run offline.
+- [x] Add tests for the main workflow, error handling and regressions.
+- [x] Update documentation and record verified limitations.
+
+The [C# example](../../samples/Connector.DotNet.Example/README.md) uses v1 discovery and publishes one metric. The [JSON schema](../001-live-runtime-map/contracts/connector-v1.schema.json) describes the request shapes. The browser fixture verified credential failures, successful publication and unavailable channels.
 
 ## Dependencies
 11

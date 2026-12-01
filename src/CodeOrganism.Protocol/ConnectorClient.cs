@@ -40,6 +40,17 @@ public sealed class ConnectorClient : IDisposable
     public Task<ConnectorReply> RegisterAsync(Registration registration, CancellationToken cancellationToken = default) =>
         PostAsync(Sessions, registration, receiveSession: true, cancellationToken);
 
+    public async Task<ConnectorDescriptor?> DiscoverAsync(CancellationToken cancellationToken = default)
+    {
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        deadline.CancelAfter(AttemptTimeout);
+        using var response = await http.GetAsync("api/connector/versions", HttpCompletionOption.ResponseHeadersRead, deadline.Token);
+        if (response.StatusCode == HttpStatusCode.NotFound) return null;
+        response.EnsureSuccessStatusCode();
+        await using var body = await response.Content.ReadAsStreamAsync(deadline.Token);
+        return await JsonSerializer.DeserializeAsync<ConnectorDescriptor>(body, ConnectorMessages.Json, deadline.Token);
+    }
+
     public async Task<ConnectorReply> PublishAsync(string sessionId, ConnectorBatch batch, CancellationToken cancellationToken = default)
     {
         if (Interlocked.Exchange(ref sending, 1) != 0)

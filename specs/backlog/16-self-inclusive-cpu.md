@@ -1,6 +1,6 @@
 # 16. Self and Inclusive CPU
 
-**Stage:** 3 · **Priority:** P1 · **Complexity:** Medium · **Status:** Proposed
+**Stage:** 3 · **Priority:** P1 · **Complexity:** Medium · **Status:** Complete for retained stack samples
 
 ## Problem and objective
 CPU is attributed by instruction pointer; stack-frame pairs cannot reconstruct full stacks.
@@ -9,9 +9,11 @@ CPU is attributed by instruction pointer; stack-frame pairs cannot reconstruct f
 Retain weighted timestamped sampled stacks. Self = leaf/exclusive; inclusive = method present in stack under explicit recursion policy. Separate unresolved frames and document percentage denominator.
 
 ## Acceptance criteria
-- [ ] Deterministic stacks verify leaf, inclusive, recursion, unresolved frames and multiple threads; inclusive sums are not shown as total CPU; UI labels estimates.
-- [ ] Add tests for the main workflow, error handling and regressions.
-- [ ] Update documentation and record verified limitations.
+- [x] Deterministic stacks verify leaf, inclusive, recursion, unresolved frames and multiple threads; inclusive sums are not shown as total CPU; UI labels estimates.
+- [x] Add tests for the main workflow, error handling and regressions.
+- [x] Update documentation and record verified limitations.
+
+See the [verified workflow](../001-live-runtime-map/validation/advanced-diagnostics.md#sampled-stacks).
 
 ## Dependencies
 17

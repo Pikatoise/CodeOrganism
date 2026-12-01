@@ -1,6 +1,10 @@
-import { t } from "./language";
+import { number, t } from "./language";
 
-export type ControlStatus = { state: string; reason?: string | null; pid?: number; callsReason?: string | null };
+type CallCoverage = { eligible: number; instrumented: number; partial: number; skipped: number; pending: number;
+  limitReached: boolean; stopped: boolean };
+type CallScope = { assemblyFile: string; typeName?: string; moduleVersion?: string; methodToken?: number; durationSeconds: number };
+export type ControlStatus = { state: string; reason?: string | null; pid?: number; callsReason?: string | null;
+  callCoverage?: CallCoverage | null };
 type Target = { pid: number; name: string; startedUtc: string };
 
 export function connectControls(onStatus: (status: ControlStatus) => void,
@@ -8,6 +12,14 @@ export function connectControls(onStatus: (status: ControlStatus) => void,
   const picker = document.querySelector<HTMLSelectElement>("#process")!;
   const pid = document.querySelector<HTMLInputElement>("#pid")!;
   const profileCalls = document.querySelector<HTMLInputElement>("#profile-calls")!;
+  const scope = document.querySelector<HTMLFieldSetElement>("#call-scope")!;
+  const assembly = document.querySelector<HTMLInputElement>("#call-assembly")!;
+  const type = document.querySelector<HTMLInputElement>("#call-type")!;
+  const mvid = document.querySelector<HTMLInputElement>("#call-mvid")!;
+  const token = document.querySelector<HTMLInputElement>("#call-token")!;
+  const duration = document.querySelector<HTMLInputElement>("#call-duration")!;
+  const coverageOutput = document.querySelector<HTMLOutputElement>("#call-coverage")!;
+  const mode = document.querySelector<HTMLSelectElement>("#diagnostic-mode")!;
   const form = document.querySelector<HTMLFormElement>("#attach-form")!;
   const attach = document.querySelector<HTMLButtonElement>("#attach")!;
   const detach = document.querySelector<HTMLButtonElement>("#detach")!;
@@ -24,6 +36,23 @@ export function connectControls(onStatus: (status: ControlStatus) => void,
   let processesLoaded = false;
   let revision = 0;
   let profilerAvailable = false;
+  let firstPartyAvailable = true;
+  let coverage: CallCoverage | null = null;
+
+  function showCoverage(value: CallCoverage | null) {
+    coverage = value;
+    coverageOutput.hidden = !value;
+    const text = value ? [
+      value.stopped ? t("Call profiling stopped.") : "",
+      `${t("Eligible")} ${number(value.eligible)}`,
+      `${t("Instrumented")} ${number(value.instrumented)}`,
+      `${t("Partial")} ${number(value.partial)}`,
+      `${t("Skipped")} ${number(value.skipped)}`,
+      `${t("Pending")} ${number(value.pending)}`,
+      value.limitReached ? t("512-method limit reached.") : ""
+    ].filter(Boolean).join(" · ") : "";
+    if (coverageOutput.textContent !== text) coverageOutput.textContent = text;
+  }
 
   function showMessage(text: string) {
     messageText = text;
@@ -40,16 +69,20 @@ export function connectControls(onStatus: (status: ControlStatus) => void,
     try {
       const result = await fetch("/api/view/v1/control", { cache: "no-store" });
       if (!result.ok) throw new Error("Local process controls are unavailable.");
-      const info = await result.json() as { csrf: string; status: ControlStatus; profilerAvailable?: boolean };
+      const info = await result.json() as { csrf: string; status: ControlStatus; profilerAvailable?: boolean;
+        firstPartyAvailable?: boolean };
       if (requestedAt !== revision) return;
       csrf = info.csrf;
       profilerAvailable = info.profilerAvailable === true;
+      firstPartyAvailable = info.firstPartyAvailable !== false;
       active = ["connecting", "connected", "detaching"].includes(info.status.state);
       onStatus(info.status);
-      const reason = info.status.reason ?? info.status.callsReason ?? "";
+      const reason = info.status.reason ?? info.status.callsReason ??
+        (firstPartyAvailable ? "" : "Use a local connector to start Linux collection.");
       const signature = `${info.status.state}:${reason}`;
       if (signature !== previousStatus) showMessage(reason);
       previousStatus = signature;
+      showCoverage(info.status.callCoverage ?? null);
       updateButtons();
     } catch {
       if (requestedAt !== revision) return;
@@ -64,6 +97,7 @@ export function connectControls(onStatus: (status: ControlStatus) => void,
     updateButtons();
     try {
       if (!csrf) await readControl();
+      if (!firstPartyAvailable) return;
       const result = await fetch("/api/view/v1/processes", { cache: "no-store" });
       if (!result.ok) throw new Error("The process list is unavailable. You can still try a PID.");
       targets = await result.json() as Target[];
@@ -81,7 +115,8 @@ export function connectControls(onStatus: (status: ControlStatus) => void,
     }
   }
 
-  async function mutate(action: "attach" | "detach", body: { pid?: number; startedUtc?: string; profileCalls?: boolean }) {
+  async function mutate(action: "attach" | "detach",
+    body: { pid?: number; startedUtc?: string; profileCalls?: boolean; cpuOnly?: boolean; callScope?: CallScope }) {
     if (pending) return;
     pending = true;
     revision++;
@@ -107,12 +142,20 @@ export function connectControls(onStatus: (status: ControlStatus) => void,
   }
 
   function updateButtons() {
-    attach.disabled = active || external || pending || !csrf || !(Number(picker.value) > 0 || Number(pid.value) > 0);
+    attach.disabled = !firstPartyAvailable || active || external || pending || !csrf ||
+      !(Number(picker.value) > 0 || Number(pid.value) > 0);
     detach.disabled = pending || !csrf || !(active || external);
-    refresh.disabled = pending || listing;
+    refresh.disabled = !firstPartyAvailable || pending || listing;
     refresh.setAttribute("aria-busy", String(listing));
-    profileCalls.disabled = active || external || pending || !profilerAvailable;
-    profileCalls.closest("label")!.title = profilerAvailable ? "" : t("Call profiling requires a bundle containing the native profiler.");
+    picker.disabled = pid.disabled = !firstPartyAvailable;
+    mode.disabled = !firstPartyAvailable || active || external || pending;
+    profileCalls.disabled = mode.disabled || mode.value === "cpu" || !profilerAvailable;
+    scope.hidden = !profileCalls.checked || mode.value === "cpu" || !profilerAvailable;
+    scope.disabled = scope.hidden || mode.disabled;
+    assembly.required = !scope.hidden;
+    profileCalls.closest("label")!.title = mode.value === "cpu" ? t("Enable allocations to profile method calls.")
+      : profilerAvailable ? t("Call profiling rewrites eligible methods and adds overhead.")
+      : t("Call profiling requires a bundle containing the native profiler.");
   }
 
   form.addEventListener("submit", event => {
@@ -120,13 +163,32 @@ export function connectControls(onStatus: (status: ControlStatus) => void,
     if (attach.disabled) return;
     const target = targets.find(item => item.pid === Number(picker.value));
     const requested = Number(pid.value);
-    const options = profilerAvailable && profileCalls.checked ? { profileCalls: true } : {};
+    let options: { cpuOnly?: boolean; profileCalls?: boolean; callScope?: CallScope } = {};
+    if (mode.value === "cpu") options = { cpuOnly: true };
+    else if (!scope.hidden) {
+      const assemblyFile = assembly.value.trim();
+      const moduleVersion = mvid.value.trim() || undefined;
+      const overload = token.value.trim();
+      const guid = /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i;
+      if (!/^[^<>:"/\\|?*]+\.dll$/i.test(assemblyFile) ||
+        (moduleVersion && !guid.test(moduleVersion)) ||
+        (overload && (!moduleVersion || !/^0x06[0-9a-f]{6}$/i.test(overload)))) {
+        showMessage("Choose a DLL and, for an overload, a module ID and method token.");
+        return;
+      }
+      options = { profileCalls: true, callScope: {
+        assemblyFile, typeName: type.value.trim() || undefined, moduleVersion,
+        methodToken: overload ? Number(overload) : undefined, durationSeconds: duration.valueAsNumber
+      } };
+    }
     if (Number.isSafeInteger(requested) && requested > 0) void mutate("attach", { pid: requested, ...options });
     else if (target) void mutate("attach", { pid: target.pid, startedUtc: target.startedUtc, ...options });
   });
   detach.addEventListener("click", () => { void mutate("detach", {}); });
   refresh.addEventListener("click", () => { void discover(); });
   picker.addEventListener("change", () => { if (picker.value) pid.value = ""; updateButtons(); });
+  mode.addEventListener("change", () => updateButtons());
+  profileCalls.addEventListener("change", () => updateButtons());
   pid.addEventListener("input", () => { if (pid.value) picker.value = ""; updateButtons(); });
   void discover();
   window.setInterval(() => { if (!pending) void readControl(); }, 1_000);
@@ -135,6 +197,7 @@ export function connectControls(onStatus: (status: ControlStatus) => void,
     localize() {
       showTargets();
       showMessage(messageText);
+      showCoverage(coverage);
       updateButtons();
     },
     externalLive(value: boolean) {

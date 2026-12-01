@@ -2,6 +2,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\CodeOrganism.Protocol\CodeOrganism.Protocol.csproj" />
+    <InternalsVisibleTo Include="CodeOrganism.Tests" />
   </ItemGroup>
 
   <PropertyGroup>
@@ -15,7 +16,9 @@
     <PropertyGroup>
       <WebProject>$(MSBuildProjectDirectory)/../web</WebProject>
       <ConnectorProject>$(MSBuildProjectDirectory)/../CodeOrganism.Connector.DotNet</ConnectorProject>
-      <ConnectorPublish>$(MSBuildProjectDirectory)/obj/$(Configuration)/connector-win-x64</ConnectorPublish>
+      <ConnectorSelfContained Condition="'$(SelfContained)' == 'true'">true</ConnectorSelfContained>
+      <ConnectorSelfContained Condition="'$(ConnectorSelfContained)' == ''">false</ConnectorSelfContained>
+      <ConnectorPublish>$(MSBuildProjectDirectory)/obj/$(Configuration)/connector-win-x64-$(ConnectorSelfContained)</ConnectorPublish>
       <ProfilerProject>$(MSBuildProjectDirectory)/../CodeOrganism.Profiler</ProfilerProject>
       <VsWhere>$(MSBuildProgramFiles32)/Microsoft Visual Studio/Installer/vswhere.exe</VsWhere>
       <RepositoryRoot>$(MSBuildProjectDirectory)/../..</RepositoryRoot>
@@ -30,11 +33,11 @@
     <Exec Command="&quot;$(NativeMSBuild)&quot; &quot;$(ProfilerProject)/CodeOrganism.Profiler.vcxproj&quot; /p:Configuration=$(Configuration) /p:Platform=x64 /v:minimal" />
     <Exec WorkingDirectory="$(WebProject)" Command="npm.cmd ci --no-audit --no-fund" />
     <Exec WorkingDirectory="$(WebProject)" Command="npm.cmd run build" />
-    <Exec Command="dotnet publish &quot;$(ConnectorProject)/CodeOrganism.Connector.DotNet.csproj&quot; -c $(Configuration) -r win-x64 --self-contained false -o &quot;$(ConnectorPublish)&quot;" />
+    <Exec Command="dotnet publish &quot;$(ConnectorProject)/CodeOrganism.Connector.DotNet.csproj&quot; -c $(Configuration) -r win-x64 --self-contained $(ConnectorSelfContained) -o &quot;$(ConnectorPublish)&quot;" />
 
     <ItemGroup>
       <PublishedWeb Include="$(WebProject)/dist/**/*" />
-      <PublishedConnector Include="$(ConnectorPublish)/*.dll;$(ConnectorPublish)/*.json;$(ConnectorPublish)/*.exe"
+      <PublishedConnector Include="$(ConnectorPublish)/*.dll;$(ConnectorPublish)/*.json;$(ConnectorPublish)/*.exe;$(ConnectorPublish)/*.txt"
                           Exclude="$(ConnectorPublish)/Dia2Lib.dll;$(ConnectorPublish)/TraceReloggerLib.dll" />
       <ResolvedFileToPublish Include="@(PublishedWeb)" RelativePath="wwwroot/%(PublishedWeb.RecursiveDir)%(PublishedWeb.Filename)%(PublishedWeb.Extension)"
                              CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
@@ -47,6 +50,15 @@
                              CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
       <ResolvedFileToPublish Include="$(RepositoryRoot)/LICENSE" RelativePath="LICENSE" CopyToPublishDirectory="PreserveNewest" />
       <ResolvedFileToPublish Include="$(RepositoryRoot)/THIRD-PARTY-NOTICES.md" RelativePath="THIRD-PARTY-NOTICES.md" CopyToPublishDirectory="PreserveNewest" />
+      <ResolvedFileToPublish Include="$(RepositoryRoot)/tools/Start CodeOrganism.cmd" RelativePath="Start CodeOrganism.cmd" CopyToPublishDirectory="PreserveNewest" />
+      <DistributionRuntimePack Include="@(ResolvedRuntimePack)"
+          Condition="'$(ConnectorSelfContained)' == 'true' And ('%(ResolvedRuntimePack.FrameworkName)' == 'Microsoft.NETCore.App' Or '%(ResolvedRuntimePack.FrameworkName)' == 'Microsoft.AspNetCore.App')" />
+      <ResolvedFileToPublish Include="%(DistributionRuntimePack.PackageDirectory)/LICENSE.txt"
+                             RelativePath="licenses/%(DistributionRuntimePack.FrameworkName)/LICENSE.txt"
+                             Condition="'@(DistributionRuntimePack)' != ''" CopyToPublishDirectory="PreserveNewest" />
+      <ResolvedFileToPublish Include="%(DistributionRuntimePack.PackageDirectory)/THIRD-PARTY-NOTICES.TXT"
+                             RelativePath="licenses/%(DistributionRuntimePack.FrameworkName)/THIRD-PARTY-NOTICES.txt"
+                             Condition="'@(DistributionRuntimePack)' != ''" CopyToPublishDirectory="PreserveNewest" />
     </ItemGroup>
   </Target>
 

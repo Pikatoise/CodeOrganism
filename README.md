@@ -16,6 +16,8 @@
 
 ## Quick start
 
+On Windows 11 x64, download the Windows ZIP and its SHA-256 file from [Releases](https://github.com/Pikatoise/CodeOrganism/releases). Extract the entire archive and double-click **Start CodeOrganism.cmd**. The launcher opens the loopback URL in your default browser. Press Ctrl+C in the launcher window to stop collection and exit. The ZIP includes the .NET runtime, web assets, connector and native profiler.
+
 To build from source, use Windows 11 x64, PowerShell, Microsoft Edge, the .NET 10 SDK, and Node.js 24 or later. Run these commands from the repository root.
 
 ```powershell
@@ -37,6 +39,10 @@ dotnet run --project samples/Workload.Console -c Release
 4. Select **Detach** when done. The sample keeps running.
 
 To try allocation tracking, start the sample with `dotnet run --project samples/Workload.Console -c Release -- --allocations`. Attach to the new PID, select **Allocations**, and watch `AllocateOrders` and `AllocateInvoices` alternate as the heavier allocator.
+
+## Linux and Docker
+
+The Linux connector publishes whole-process CPU time and sampled .NET allocation types. An opt-in perf capture adds CPU estimates for JIT-compiled managed methods. See [Linux and Docker setup](specs/001-live-runtime-map/validation/linux-docker.md) for the commands and supported diagnostics.
 
 ## Read the map
 
@@ -61,15 +67,17 @@ Select **Save snapshot** to download the displayed window as JSON, including the
 
 After a spike, select **Pause** and use **Recent windows** to revisit an interval. The map, Inspector, ranking, and **Save snapshot** use the selected window. Collection continues while you browse. **Gap before window** marks a break between received intervals or a gap reported by the source. **Resume** returns to the latest snapshot.
 
-The tab retains up to 60 windows from one session within an 8 MiB budget for snapshot text. Larger windows shorten the history. A single window over budget is available live and while paused. Reloading the page clears the history.
+Open **Timeline** to compare an interval or select a range. The Inspector shows a history chart for the selected method, and **Stacks** opens the sampled hot paths and flame graph. Use **Focus** to follow callers or callees, and **Code filters** to narrow the graph and ranking. See the [investigation guide](specs/001-live-runtime-map/validation/advanced-diagnostics.md).
 
-To compare two windows, pause and save each window from the list. From the repository root, pass the baseline first and the window you want to investigate second.
+The tab retains up to 60 windows from one session within an 8 MiB budget measured as UTF-16 snapshot text. Windows can share topology. The host keeps its own bounded history, so a reload or reconnect can restore recent windows from the active session.
+
+Open **Compare** to pick two retained windows or load saved snapshots. The table shows signed rate changes and percentages. **Show changes on map** colors methods by the direction of change. To compare saved snapshots from the terminal, pass the baseline first.
 
 ```powershell
 node tools/compare-snapshots.mjs baseline.json current.json cpu
 ```
 
-Choose `cpu` (default), `allocation`, or `calls`. The tool lists up to 20 methods with the largest absolute change in rate. A positive delta means the rate rose. Both snapshots must come from the same session. The report includes each window's loss markers and counts methods skipped for missing readings, partial coverage, or different measurement quality.
+Choose `cpu` (default), `allocation`, or `calls`. The tool lists up to 20 methods with the largest absolute change in rate. A positive delta means the rate rose. Cross-session comparisons use stable identities where available and label cross-build signature matches. The report includes loss markers and counts methods skipped for missing readings, partial coverage, different measurement quality or ambiguous identity.
 
 ## How it works
 
@@ -88,11 +96,19 @@ The built-in workflow runs on Windows 11 x64. Use a local .NET 10 process with d
 
 The **Calls** view can read entry checkpoints from a [prepared .NET workload](specs/001-live-runtime-map/validation/call-probes.md#qualified-scope). Start the workload, attach by PID, and open **Calls** when the connector discovers its checkpoints.
 
-If your Windows x64 bundle exposes **Profile method calls**, enable it before selecting **Attach** to profile an ordinary CoreCLR .NET 10 x64 process with local diagnostics access. The profiler covers eligible managed methods and reports partial windows. After detach, CoreCLR can keep it loaded until the target exits. Start a fresh target if another profiler attach is blocked.
+If your Windows x64 bundle exposes **Profile method calls**, enable it before selecting **Attach**. Enter one DLL file name and optionally narrow it to a declaring type or overload. Set a duration from 1 to 120 seconds. ReJIT adds work to instrumented entries, and the coverage line reports skipped and partial methods. Start a fresh target if CoreCLR blocks another profiler attach. See the [native call validation guide](specs/001-live-runtime-map/validation/advanced-diagnostics.md#native-call-validation).
 
 ## Publish for offline use
 
 Publishing the Windows x64 bundle compiles the native call profiler. In addition to the quick-start tools, install Visual Studio 2022 or later or its Build Tools with **Desktop development with C++**, the x64 MSVC toolset, a Windows 10 or 11 SDK, and the .NET Framework 4.8 SDK.
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File tools/Publish-WindowsRelease.ps1 -Version 0.1.0
+```
+
+The script creates the self-contained ZIP, SHA-256 file and release notes in `build/releases`. To verify a downloaded ZIP, run `Get-FileHash -Algorithm SHA256 -LiteralPath <zip-path>` and compare the result with the accompanying SHA-256 file.
+
+For a framework-dependent publish:
 
 ```powershell
 dotnet publish src/CodeOrganism.Host -c Release -r win-x64 --self-contained false
@@ -110,6 +126,8 @@ dotnet run --project src/CodeOrganism.Host -c Release -- --allow-external-connec
 
 Open the printed loopback URL. Pass the printed credential as an `Authorization: Bearer` header from your connector, or paste it into the masked prompt in the [PowerShell example](samples/Connector.Example/README.md). Stopping the host revokes its generated credential. For automation, set `CODEORGANISM_PRODUCER_TOKEN` to the same randomly generated secret in the host and connector processes.
 
+The [C# SDK example](samples/Connector.DotNet.Example/README.md) publishes a synthetic CPU reading. The [Node.js connector](samples/Connector.Node/README.md) profiles a local script with V8 and publishes sampled CPU activity and stacks.
+
 ## Development
 
 | Project area | Directory |
@@ -126,6 +144,8 @@ npm.cmd --prefix src/web run check
 ```
 
 Use the [browser validation guide](specs/001-live-runtime-map/quickstart.md) for Playwright, real ETW capture, and bundle checks. See the [product specification](specs/001-live-runtime-map/spec.md) for feature scope.
+
+See the [Windows compatibility matrix](specs/001-live-runtime-map/validation/windows-ci.md) for CI checks and how to run elevated diagnostics tests.
 
 See the [improvement proposals](docs/improvements/README.md) for the roadmap, task backlog, and offline prototypes.
 

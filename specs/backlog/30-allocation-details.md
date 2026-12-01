@@ -1,6 +1,6 @@
 # 30. Allocation details and memory pressure
 
-**Stage:** 3 · **Priority:** P2 · **Complexity:** Medium · **Status:** Proposed
+**Stage:** 3 · **Priority:** P2 · **Complexity:** Medium · **Status:** Complete for allocation types and heap context
 
 ## Problem and objective
 Allocated bytes/s does not mean retained heap or a memory leak.
@@ -9,9 +9,11 @@ Allocated bytes/s does not mean retained heap or a memory leak.
 Add allocation types and rates where supported by runtime events, process heap/GC metrics and window correlation; link/export to a dedicated heap profiler. Never label an allocation hotspot a leak.
 
 ## Acceptance criteria
-- [ ] Fixture allocates known types; estimated/unknown values and loss marked; heap growth separated from allocation rate; controlled benchmark.
-- [ ] Add tests for the main workflow, error handling and regressions.
-- [ ] Update documentation and record verified limitations.
+- [x] Fixture allocates known types. Estimated and unknown values and loss are marked. The heap estimate is separate from the allocation rate. A paired benchmark measures collection cost.
+- [x] Add tests for the main workflow, error handling and regressions.
+- [x] Update documentation and record verified limitations.
+
+The [allocation fixture report](../001-live-runtime-map/validation/advanced-diagnostics.md#allocation-types) lists verified type readings, unresolved data and the separate heap estimate.
 
 ## Dependencies
 12, 13

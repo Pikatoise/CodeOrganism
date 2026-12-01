@@ -1,0 +1,9 @@
+FROM codeorganism:local
+USER root
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends linux-tools-generic \
+    && perf_path="$(find /usr/lib -type f -path '*linux-tools*' -name perf | head -1)" \
+    && test -n "$perf_path" \
+    && ln -s "$perf_path" /usr/local/bin/perf \
+    && rm -rf /var/lib/apt/lists/*
+USER $APP_UID

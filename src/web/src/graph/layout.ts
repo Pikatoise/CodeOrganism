@@ -1,10 +1,16 @@
 export type GraphNode = {
   id: string; kind: "module" | "method" | "unresolved" | "library"; label: string;
-  parentId?: string | null; library?: string | null;
+  parentId?: string | null; library?: string | null; typeName?: string | null; signature?: string | null;
+  identity?: { moduleVersionId: string; metadataToken: number } | null;
 };
 export type Relationship = { sourceId: string; targetId: string; evidence?: string };
 export type Measurement = { nodeId: string; metric: string; value: number | null; complete: boolean; quality: string };
 export type WindowReading = { reading: Measurement; startMs: number; endMs: number };
+export type RuntimeReading = { counter: string; timestampMs: number; value: number; intervalMs?: number | null };
+export type RuntimeEvent = { kind: "gc-started" | "gc-finished" | "gc-pause" | "monitor-wait";
+  timestampMs: number; durationMs?: number | null };
+export type StackProfile = { frameIds: (string | null)[]; stacks: { frames: number[]; samples: number }[];
+  droppedSamples: number; incomplete: boolean };
 export type Snapshot = {
   sessionId: string; version: number; state: "connecting" | "live" | "ended" | "failed";
   source: { label: string; target?: string | null }; startMs: number | null; endMs: number | null;
@@ -13,7 +19,13 @@ export type Snapshot = {
   moduleLatest?: WindowReading[];
   capabilities: { metric: string; method: string; unit: string; quality: string }[];
   loss: { kind: string; metric?: string | null }[]; gaps: number; lastUpdate: string; endReason?: string | null;
+  range?: { coveredMs: number; windowCount: number };
+  runtime?: { readings: RuntimeReading[]; incomplete: boolean; events?: RuntimeEvent[] | null };
+  stackProfile?: StackProfile;
+  allocationProfile?: { types: { typeName: string; bytes: number }[];
+    unresolvedBytes: number; otherBytes: number; incomplete: boolean };
 };
+export const windowDuration = (snapshot: Snapshot) => snapshot.range?.coveredMs ?? (snapshot.endMs ?? 0) - (snapshot.startMs ?? 0);
 export type Point = { x: number; y: number };
 export type PositionedNode = GraphNode & { point: Point; expandable: boolean };
 export type Projection = { nodes: PositionedNode[]; edges: Relationship[]; libraryId: string; libraryModules: string[] };
@@ -26,7 +38,11 @@ export class StableLayout {
   private metadata = "";
   private visibility = "";
   private projected?: Projection;
+  private sourceNodes?: GraphNode[];
+  private sourceEdges?: Relationship[];
   private session = "";
+
+  position(id: string) { return this.positions.get(id) ?? { x: .15, y: .91 }; }
 
   project(snapshot: Snapshot, expanded: ReadonlySet<string>): Projection {
     if (this.session !== snapshot.sessionId) {
@@ -36,11 +52,16 @@ export class StableLayout {
       this.projected = undefined;
     }
 
+    const visibility = JSON.stringify([...expanded].sort());
+    if (this.projected && this.sourceNodes === snapshot.nodes && this.sourceEdges === snapshot.relationships &&
+        this.visibility === visibility) return this.projected;
+    this.sourceNodes = snapshot.nodes;
+    this.sourceEdges = snapshot.relationships;
     const nodeKeys = snapshot.nodes.map(node => JSON.stringify([node.id, node.kind, node.parentId ?? null])).sort();
     const edgeKeys = snapshot.relationships.map(edge => JSON.stringify([edge.sourceId, edge.targetId, edge.evidence])).sort();
     const topology = JSON.stringify([nodeKeys, edgeKeys]);
-    const metadata = JSON.stringify(snapshot.nodes.map(node => JSON.stringify([node.id, node.label, node.library])).sort());
-    const visibility = JSON.stringify([...expanded].sort());
+    const metadata = JSON.stringify(snapshot.nodes.map(node =>
+      JSON.stringify([node.id, node.label, node.library, node.typeName, node.signature])).sort());
     if (this.projected && topology === this.topology && metadata === this.metadata && visibility === this.visibility) {
       return this.projected;
     }
@@ -74,31 +95,67 @@ export class StableLayout {
       if (node.parentId && (!expanded.has(node.parentId) ||
           (librarySet.has(node.parentId) && !expanded.has(libraryId)))) continue;
 
-      visible.set(node.id, { ...node, point: this.positions.get(node.id) ?? { x: .15, y: .91 },
+      visible.set(node.id, { ...node, point: this.position(node.id),
         expandable: node.kind === "library" || availableChildren.has(node.id) });
     }
 
-    const toVisible = (id: string) => {
-      if (visible.has(id)) return id;
-      const parent = index.get(id)?.parentId ?? id;
-      return visible.has(parent) ? parent : librarySet.has(parent) ? libraryId : undefined;
-    };
-    const seen = new Set<string>();
-    const edges: Relationship[] = [];
-    for (const edge of snapshot.relationships) {
-      const sourceId = toVisible(edge.sourceId);
-      const targetId = toVisible(edge.targetId);
-      if (!sourceId || !targetId || (sourceId === targetId && !(
-        edge.sourceId === edge.targetId && sourceId === edge.sourceId))) continue;
-      const key = JSON.stringify([sourceId, targetId]);
-      if (seen.has(key)) continue;
-      seen.add(key);
-      edges.push({ ...edge, sourceId, targetId });
-    }
-
-    this.projected = { nodes: [...visible.values()], edges, libraryId, libraryModules };
+    const graph = { nodes: [...visible.values()], edges: [], libraryId, libraryModules };
+    this.projected = { ...graph, edges: projectRelationships(snapshot.relationships, index, graph) };
     return this.projected;
   }
+}
+
+const maxVisibleNodes = 600;
+const maxVisibleEdges = 1_800;
+
+export class BoundedProjection {
+  private cache?: { input: Projection; selected?: string; output: Projection };
+
+  project(graph: Projection, selected: string | undefined) {
+    if (graph.nodes.length <= maxVisibleNodes && graph.edges.length <= maxVisibleEdges) return graph;
+    if (this.cache?.input === graph && this.cache.selected === selected) return this.cache.output;
+    const index = new Map(graph.nodes.map(node => [node.id, node]));
+    const importance = new Map<string, number>();
+    for (const edge of graph.edges) {
+      importance.set(edge.sourceId, (importance.get(edge.sourceId) ?? 0) + 1);
+      importance.set(edge.targetId, (importance.get(edge.targetId) ?? 0) + 1);
+    }
+    const parent = selected ? index.get(selected)?.parentId : undefined;
+    const priority = (node: GraphNode) => node.id === selected || node.id === parent || node.id === graph.libraryId
+      ? 2 : node.kind !== "method" ? 1 : 0;
+    const keep = new Set([...graph.nodes].sort((left, right) => priority(right) - priority(left) ||
+      (importance.get(right.id) ?? 0) - (importance.get(left.id) ?? 0) || left.id.localeCompare(right.id))
+      .slice(0, maxVisibleNodes).map(node => node.id));
+    const output: Projection = { ...graph, nodes: graph.nodes.filter(node => keep.has(node.id)) };
+    const edges = projectRelationships(graph.edges, index, output);
+    const meetsSelection = (edge: Relationship) => Number(edge.sourceId === selected || edge.targetId === selected);
+    output.edges = edges.sort((left, right) => meetsSelection(right) - meetsSelection(left)).slice(0, maxVisibleEdges);
+    this.cache = { input: graph, selected, output };
+    return output;
+  }
+}
+
+export function projectRelationships(relationships: readonly Relationship[], index: ReadonlyMap<string, GraphNode>,
+  graph: Projection) {
+  const visible = new Set(graph.nodes.map(node => node.id));
+  const library = new Set(graph.libraryModules);
+  const endpoint = (id: string) => {
+    if (visible.has(id)) return id;
+    const parent = index.get(id)?.parentId ?? id;
+    return visible.has(parent) ? parent : library.has(parent) && visible.has(graph.libraryId) ? graph.libraryId : undefined;
+  };
+  const seen = new Set<string>();
+  const edges: Relationship[] = [];
+  for (const edge of relationships) {
+    const sourceId = endpoint(edge.sourceId), targetId = endpoint(edge.targetId);
+    if (!sourceId || !targetId || (sourceId === targetId && !(
+      edge.sourceId === edge.targetId && sourceId === edge.sourceId))) continue;
+    const key = JSON.stringify([sourceId, targetId]);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    edges.push({ ...edge, sourceId, targetId });
+  }
+  return edges;
 }
 
 type Adjacency = Map<string, Set<string>>;

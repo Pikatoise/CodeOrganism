@@ -1,0 +1,57 @@
+name: Windows ETW qualification
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  etw:
+    if: github.ref == 'refs/heads/master'
+    runs-on:
+      group: codeorganism-etw
+      labels: [self-hosted, Windows, X64, codeorganism-etw]
+    timeout-minutes: 30
+    env:
+      CODEORGANISM_TEST_ETW: '1'
+      CODEORGANISM_TEST_SELF_CONTAINED: '1'
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '10.0.x'
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+      - name: Prepare workloads and bundle
+        run: |
+          $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+          $principal = [Security.Principal.WindowsPrincipal]::new($identity)
+          if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+            throw 'Run this Windows runner elevated for ETW sampling.'
+          }
+          dotnet build CodeOrganism.slnx -c Release
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $scratch = Join-Path $env:RUNNER_TEMP ([Guid]::NewGuid().ToString('N'))
+          dotnet build samples/Workload.Console -c Release -p:EnableCallProbes=true --artifacts-path "$scratch/probes"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "CODEORGANISM_TEST_CALL_TARGET=$scratch/probes/bin/Workload.Console/release/Workload.Console.dll" >> $env:GITHUB_ENV
+          dotnet publish src/CodeOrganism.Host -c Release -r win-x64 --self-contained true -o "$scratch/bundle"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "CODEORGANISM_TEST_BUNDLE=$scratch/bundle" >> $env:GITHUB_ENV
+      - name: Test real ETW, EventPipe and native profiling
+        run: |
+          dotnet test CodeOrganism.slnx -c Release --no-build --logger 'trx;LogFilePrefix=etw' --results-directory TestResults
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npm.cmd --prefix tests/browser ci --no-audit
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npm.cmd --prefix tests/browser test -- offline-bundle.spec.ts allocation-map.spec.ts cpu-map.spec.ts combined-map.spec.ts --reporter=list,html
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: windows-etw-results
+          path: |
+            TestResults
+            tests/browser/playwright-report
+            tests/browser/test-results

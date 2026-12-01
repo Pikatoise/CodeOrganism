@@ -17,6 +17,7 @@ public sealed class SessionStore(TimeProvider clock, ConnectorLimits limits)
     private readonly HashSet<GraphRelationship> relationships = [];
     private readonly Dictionary<(string NodeId, Metric Metric), MethodPeak> methodPeaks = [];
     private readonly Dictionary<(string NodeId, Metric Metric), ModuleReading> moduleLatest = [];
+    private readonly SnapshotHistory history = new();
     private TaskCompletionSource changed = NewSignal();
     private MapSnapshot? snapshot;
     private RegisteredSession? session;
@@ -44,6 +45,7 @@ public sealed class SessionStore(TimeProvider clock, ConnectorLimits limits)
             relationships.Clear();
             methodPeaks.Clear();
             moduleLatest.Clear();
+            history.Clear();
             sourceId = registration.Source.Id;
             requestId = registration.RequestId;
             registrationHash = hash;
@@ -80,7 +82,8 @@ public sealed class SessionStore(TimeProvider clock, ConnectorLimits limits)
             if (!HasValidReferences(batch, incoming, current.Capabilities))
                 return new(400, "invalid-reference");
 
-            var truncated = AdmitNodes(batch.Nodes);
+            var truncated = AdmitNodes(batch.Nodes, out var nodesChanged);
+            var relationshipCount = relationships.Count;
             foreach (var edge in batch.Relationships)
             {
                 if (!nodes.ContainsKey(edge.SourceId) || !nodes.ContainsKey(edge.TargetId) ||
@@ -116,7 +119,7 @@ public sealed class SessionStore(TimeProvider clock, ConnectorLimits limits)
             {
                 foreach (var group in batch.Measurements.Where(x => !nodes.ContainsKey(x.NodeId)).GroupBy(x => x.Metric))
                 {
-                    nodes.TryAdd(UnresolvedId, new(UnresolvedId, NodeKind.Unresolved, "Unresolved (topology limit)"));
+                    nodesChanged |= nodes.TryAdd(UnresolvedId, new(UnresolvedId, NodeKind.Unresolved, "Unresolved (topology limit)"));
                     observations.Add(SnapshotStream.Aggregate(UnresolvedId, group.Key, group, complete: false));
                 }
             }
@@ -140,12 +143,19 @@ public sealed class SessionStore(TimeProvider clock, ConnectorLimits limits)
                 State = SessionStatus.Live,
                 StartMs = batch.StartMs,
                 EndMs = batch.EndMs,
-                Nodes = [.. nodes.Values],
-                Relationships = [.. relationships],
+                Nodes = nodesChanged ? [.. nodes.Values] : current.Nodes,
+                Relationships = relationshipCount != relationships.Count ? [.. relationships] : current.Relationships,
                 Measurements = measured,
                 MethodPeaks = peaksChanged ? [.. methodPeaks.Values] : current.MethodPeaks,
                 ModuleLatest = moduleReadingsChanged ? [.. moduleLatest.Values] : current.ModuleLatest,
                 Loss = [.. loss],
+                Runtime = batch.Runtime,
+                AllocationProfile = batch.AllocationProfile,
+                StackProfile = batch.StackProfile is { } profile && truncated ? profile with
+                {
+                    FrameIds = [.. profile.FrameIds.Select(id => id is not null && nodes.ContainsKey(id) ? id : null)],
+                    Incomplete = true
+                } : batch.StackProfile,
                 Gaps = current.Gaps + (hasGap ? 1 : 0),
                 LastUpdate = clock.GetUtcNow()
             });
@@ -171,12 +181,13 @@ public sealed class SessionStore(TimeProvider clock, ConnectorLimits limits)
         }
     }
 
-    public SnapshotRead Read()
+    public SnapshotRead Read(string? afterSession = null, long afterVersion = 0, bool oldest = false)
     {
         lock (gate)
         {
             ExpireIfSilent();
-            return new(snapshot, changed.Task);
+            var retained = afterSession is not null ? history.After(afterSession, afterVersion) : oldest ? history.Oldest : null;
+            return new(retained ?? snapshot, changed.Task);
         }
     }
 
@@ -220,6 +231,8 @@ public sealed class SessionStore(TimeProvider clock, ConnectorLimits limits)
         if (batch.Relationships.Any(x => x.SourceId == UnresolvedId || x.TargetId == UnresolvedId ||
             Find(x.SourceId) is null || Find(x.TargetId) is null))
             return false;
+        if (batch.StackProfile?.FrameIds.Any(id => id is not null && (id == UnresolvedId || Find(id)?.Kind != NodeKind.Method)) == true)
+            return false;
 
         var declared = capabilities.ToDictionary(x => x.Metric);
         return batch.Measurements.All(x => x.NodeId != UnresolvedId && Find(x.NodeId) is { Kind: not NodeKind.Module } &&
@@ -227,9 +240,10 @@ public sealed class SessionStore(TimeProvider clock, ConnectorLimits limits)
             (x.Quality == Quality.Unavailable || x.Quality == capability.Quality));
     }
 
-    private bool AdmitNodes(GraphNode[] additions)
+    private bool AdmitNodes(GraphNode[] additions, out bool changed)
     {
         var truncated = false;
+        changed = false;
         foreach (var node in additions.Where(x => x.Kind == NodeKind.Module).Concat(additions.Where(x => x.Kind != NodeKind.Module)))
         {
             var producerNodeCount = nodes.Count - (nodes.ContainsKey(UnresolvedId) ? 1 : 0);
@@ -240,7 +254,17 @@ public sealed class SessionStore(TimeProvider clock, ConnectorLimits limits)
                 continue;
             }
 
-            nodes[node.Id] = node;
+            var updated = nodes.TryGetValue(node.Id, out var previous) ? node with
+            {
+                TypeName = node.TypeName ?? previous.TypeName,
+                Signature = node.Signature ?? previous.Signature,
+                Identity = node.Identity ?? previous.Identity
+            } : node;
+            if (updated != previous)
+            {
+                nodes[node.Id] = updated;
+                changed = true;
+            }
         }
 
         return truncated;
@@ -255,6 +279,7 @@ public sealed class SessionStore(TimeProvider clock, ConnectorLimits limits)
 
     private void SetSnapshot(MapSnapshot next)
     {
+        history.Add(next);
         snapshot = next;
         var prior = changed;
         changed = NewSignal();
