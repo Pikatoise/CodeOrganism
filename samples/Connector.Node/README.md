@@ -1,6 +1,6 @@
 # Node.js connector example
 
-Use Node.js 24 or later. Start CodeOrganism with `--allow-external-connector` and set `CODEORGANISM_PRODUCER_TOKEN` in the connector shell.
+Use Node.js 24 or later. Start CodeOrganism as described in the [external connector guide](../../docs/guides/external-connectors.md) and set `CODEORGANISM_PRODUCER_TOKEN` in the connector shell.
 
 ```powershell
 node samples/Connector.Node/profile.mjs http://127.0.0.1:<port> 3 -- samples/Connector.Node/workload.mjs
