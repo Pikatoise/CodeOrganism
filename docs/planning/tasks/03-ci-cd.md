@@ -1,6 +1,6 @@
 # 03. CI/CD and compatibility matrix
 
-**Stage:** 1 · **Priority:** P0 · **Complexity:** Medium · **Status:** Implemented, GitHub setup pending
+**Stage:** 1 · **Priority:** P0 · **Complexity:** Medium · **Status:** Hosted checks for Windows and Linux
 
 ## Problem and objective
 No CI workflow was found in the working branch; local reports are not a reproducible build.
@@ -9,11 +9,11 @@ No CI workflow was found in the working branch; local reports are not a reproduc
 Add Windows CI for .NET unit tests, TypeScript check/build, Playwright with synthetic connector, and a separate C++ build job. Run real ETW/UAC tests on a dedicated appropriately privileged Windows runner. Check packaging, dependencies and license notices.
 
 ## Acceptance criteria
-- [ ] Required checks block failing PRs; skipped ETW tests are explicitly marked; artifacts and compatibility matrix logs are published.
+- [x] Require passing Windows and Linux checks on pull requests to `master`. Mark skipped ETW tests explicitly in the source job, run the elevated suite separately and upload the test reports.
 - [x] Add tests for the main workflow, error handling and regressions.
 - [x] Update documentation and record verified limitations.
 
-The repository includes hosted PR checks and an opt-in elevated Windows workflow. The [compatibility matrix](../../development/windows-ci.md) records local results and the required GitHub setup.
+The [compatibility matrix](../../development/windows-ci.md) lists the three Windows jobs and four Linux jobs. The [release PR](https://github.com/Pikatoise/CodeOrganism/pull/2/checks) records their results. The [active rules for master](https://github.com/Pikatoise/CodeOrganism/rules?ref=refs%2Fheads%2Fmaster) identify required checks.
 
 ## Dependencies
 01

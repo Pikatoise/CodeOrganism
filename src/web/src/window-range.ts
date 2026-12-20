@@ -7,7 +7,7 @@ export function aggregateRange(entries: readonly HistoryWindow[]): Snapshot | st
   const windows = entries.map(entry => entry.read());
   const last = windows.at(-1)!;
   const signature = (snapshot: Snapshot) => JSON.stringify(snapshot.capabilities.map(capability =>
-    JSON.stringify([capability.metric, capability.method, capability.unit, capability.quality])).sort());
+    JSON.stringify([capability.metric, capability.method, capability.unit, capability.quality])).sort((a, b) => a.localeCompare(b)));
   const expected = signature(last);
   const nodes = new Map<string, GraphNode>();
   const relationships = new Map<string, Relationship>();

@@ -37,7 +37,7 @@ export class CodeFilters {
   project(snapshot: Snapshot, base: Projection, metric: MetricId): FilteredGraph {
     button.disabled = !snapshot.nodes.length;
     const modules = new Map(snapshot.nodes.filter(node => node.kind === "module").map(node => [node.id, node]));
-    const assemblies = Array.from(new Set(Array.from(modules.values(), module => module.label))).sort();
+    const assemblies = Array.from(new Set(Array.from(modules.values(), module => module.label))).sort((a, b) => a.localeCompare(b));
     const previous = assembly.value;
     if (assembly.options[0]?.text !== t("All assemblies") ||
         assemblies.length !== assembly.options.length - 1 || assemblies.some((label, i) => assembly.options[i + 1].value !== label)) {
@@ -93,7 +93,7 @@ export class CodeFilters {
     if (scope.value === "dependencies") descriptions.push(t("Dependencies use library hints from the source."));
     const text = descriptions.join(" · ");
     if (status.textContent !== text) status.textContent = text;
-    const key = JSON.stringify([...allowed].sort());
+    const key = JSON.stringify([...allowed].sort((a, b) => a.localeCompare(b)));
     if (this.cache?.base === base && this.cache.key === key) return this.cache.result;
 
     const graph = { ...base, libraryModules, nodes: base.nodes.filter(node => allowed.has(node.id)) };

@@ -50,6 +50,12 @@ jobs:
           CODEORGANISM_TEST_LINUX_PERF: '1'
         run: |
           docker build --build-arg BASE_IMAGE=codeorganism:ci -f tests/linux/Dockerfile.perf -t codeorganism:ci-perf .
+          # Hosted Ubuntu defaults to 4. Level 2 allows same-user, user-space sampling only.
+          previous=$(sysctl -n kernel.perf_event_paranoid)
+          if (( previous > 2 )); then
+            trap 'sudo sysctl -w "kernel.perf_event_paranoid=$previous"' EXIT
+            sudo sysctl -w kernel.perf_event_paranoid=2
+          fi
           node tests/linux/smoke.mjs codeorganism:ci-perf 2>&1 | tee perf.log
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()

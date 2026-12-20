@@ -11,6 +11,7 @@ Local validation used Windows 11 x64, .NET SDK 11.0.101 with runtime 10.0.16, No
 | Managed code and diagnostics | 66 tests passed locally, including 29 host and protocol tests and 37 Windows tests. The run enabled ETW, prepared call probes, one-minute stream rotation and five opt-in benchmarks. |
 | Counter integrity | The native and prepared workload comparisons used separate builds of the earlier scoped collector revision `e3cdb89` and the release sources. They verify entry totals. The counter implementations are unchanged between those builds, so this run establishes no speedup. |
 | Offline startup | The host and connector loaded the runtime from the extracted folder outside the repository. The fixture restricted runtime lookup and the executable search path. Edge fetched local scripts and styles with external requests blocked. |
+| Browser coverage | Edge passed 64 scenarios against the extracted ZIP and 54 against the source build. Both runs together exercised all 65 distinct scenarios. |
 | Real workloads | The browser suite exercises process discovery, CPU and allocation collection, CPU-only mode, scoped ReJIT, prepared probes, detach and target survival. The source-only startup scenario runs in a separate pass. |
 | Archive checks | A substituted managed DLL failed the native profiler check. An archive with the wrong checksum failed before extraction. |
 

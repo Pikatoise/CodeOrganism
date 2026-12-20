@@ -3,7 +3,7 @@ ARG DOTNET_RUNTIME_IMAGE=mcr.microsoft.com/dotnet/aspnet:10.0
 FROM node:24-bookworm-slim AS web
 WORKDIR /src/web
 COPY src/web/package.json src/web/package-lock.json ./
-RUN npm ci --no-audit --no-fund
+RUN npm ci --ignore-scripts --no-audit --no-fund
 COPY src/web/index.html src/web/tsconfig.json src/web/vite.config.ts ./
 COPY src/web/src ./src
 RUN npm run build

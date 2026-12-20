@@ -63,7 +63,7 @@ export class StableLayout {
     const edgeKeys = snapshot.relationships.map(edge => JSON.stringify([edge.sourceId, edge.targetId, edge.evidence])).sort();
     const topology = JSON.stringify([nodeKeys, edgeKeys]);
     const metadata = JSON.stringify(snapshot.nodes.map(node =>
-      JSON.stringify([node.id, node.label, node.library, node.typeName, node.signature])).sort());
+      JSON.stringify([node.id, node.label, node.library, node.typeName, node.signature])).sort((a, b) => a.localeCompare(b)));
     if (this.projected && topology === this.topology && metadata === this.metadata && visibility === this.visibility) {
       return this.projected;
     }

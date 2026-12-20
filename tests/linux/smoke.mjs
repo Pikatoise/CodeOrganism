@@ -8,19 +8,23 @@ import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
 
 const image = process.argv[2] ?? "codeorganism:local";
+assert.match(image, /^[a-z0-9][a-z0-9._/-]*(?::[A-Za-z0-9_][A-Za-z0-9_.-]*)?$/, "Expected a local Docker image name.");
 const workload = resolve(process.argv[3] ?? "samples/Workload.Console/bin/Release/net10.0");
+assert(!/[,\r\n"]/.test(workload), "Invalid Docker mount path.");
 const port = Number(process.env.CODEORGANISM_TEST_CONTAINER_PORT ?? 4100);
 assert(Number.isInteger(port) && port >= 1024 && port <= 65535);
 const token = randomBytes(32).toString("hex");
 const origin = `http://127.0.0.1:${port}`;
 const perf = process.env.CODEORGANISM_TEST_LINUX_PERF === "1";
 const run = promisify(execFile);
-const docker = (args, env = process.env) => execFileSync("docker", args, { encoding: "utf8", env }).trim();
+const dockerPath = process.platform === "win32" ? "C:/Program Files/Docker/Docker/resources/bin/docker.exe"
+  : process.platform === "darwin" ? "/usr/local/bin/docker" : "/usr/bin/docker";
+const docker = (args, env = process.env) => execFileSync(dockerPath, args, { encoding: "utf8", env }).trim();
 const dockerExec = ["exec", "-e", "CODEORGANISM_PRODUCER_TOKEN="];
 const container = docker(["run", "--rm", "--init", "-d", "--cap-drop=ALL", ...(perf ? ["--cap-add=PERFMON"] : []),
   "--security-opt=no-new-privileges",
   "-p", `127.0.0.1:${port}:${port}`, "-e", `CODEORGANISM_CONTAINER_PORT=${port}`,
-  "-e", "CODEORGANISM_PRODUCER_TOKEN", "--mount", `type=bind,source=${workload},target=/workload,readonly`, image],
+  "-e", "CODEORGANISM_PRODUCER_TOKEN", "--mount", `type=bind,source=${workload},target=/workload,readonly`, "--", image],
 { ...process.env, CODEORGANISM_PRODUCER_TOKEN: token });
 
 try {
@@ -31,7 +35,8 @@ try {
     await delay(200);
   }
   assert.match(await (await fetch(origin)).text(), /CodeOrganism/);
-  const rejected = await fetch(origin + "/health", { headers: { Origin: "http://example.invalid" } });
+  assert.match(container, /^[a-f0-9]{64}$/);
+  const rejected = await fetch(origin + "/health", { headers: { Origin: "https://example.invalid" } });
   assert.equal(rejected.status, 403);
   assert.notEqual(docker([...dockerExec, container, "sh", "-c", 'test -z "$CODEORGANISM_PRODUCER_TOKEN" && id -u']), "0");
 
@@ -72,7 +77,7 @@ try {
 }
 
 async function capture(args, flags = [], mode = "publish-linux") {
-  const target = spawn("docker", [...dockerExec, "-i", ...flags, container, "dotnet", "/workload/Workload.Console.dll", ...args], {
+  const target = spawn(dockerPath, [...dockerExec, "-i", ...flags, container, "dotnet", "/workload/Workload.Console.dll", ...args], {
     stdio: ["pipe", "pipe", "inherit"]
   });
   const lines = createInterface({ input: target.stdout });
@@ -81,7 +86,7 @@ async function capture(args, flags = [], mode = "publish-linux") {
   try {
     const [line] = await once(lines, "line", { signal: AbortSignal.timeout(8_000) });
     const { pid } = JSON.parse(line);
-    assert(Number.isInteger(pid));
+    assert(Number.isSafeInteger(pid) && pid > 0);
     if (args.includes("--wait-validation")) waits = setInterval(() => target.stdin.write("wait\n"), 2_000);
     const methods = mode === "publish-linux-methods";
     if (methods) await delay(500);
@@ -90,7 +95,7 @@ async function capture(args, flags = [], mode = "publish-linux") {
       const waiting = args.includes("--wait-validation");
       // Keep the wait command timer running during the probe. The runtime may start new threads for it.
       const seconds = waiting ? 3 : 1;
-      const { stdout } = await run("docker", [...dockerExec, container, "dotnet", "/app/connector/CodeOrganism.Connector.DotNet.dll",
+      const { stdout } = await run(dockerPath, [...dockerExec, container, "dotnet", "/app/connector/CodeOrganism.Connector.DotNet.dll",
         "probe-linux-scheduler", String(pid), String(seconds)]);
       const { threads: rows, unmatched, unreadable, incomplete } = JSON.parse(stdout);
       const maxThreads = 1_024;
@@ -116,7 +121,7 @@ async function capture(args, flags = [], mode = "publish-linux") {
     const signal = AbortSignal.any([stop.signal, AbortSignal.timeout(20_000)]);
     const stream = await fetch(origin + "/api/view/v1/events", { signal });
     assert.equal(stream.status, 200);
-    const producer = spawn("docker", [...dockerExec, "-i", container, "dotnet", "/app/connector/CodeOrganism.Connector.DotNet.dll",
+    const producer = spawn(dockerPath, [...dockerExec, "-i", container, "dotnet", "/app/connector/CodeOrganism.Connector.DotNet.dll",
       mode, String(pid), origin, "7"], { stdio: ["pipe", "inherit", "inherit"] });
     const exited = once(producer, "exit", { signal }).then(([code, reason]) => {
       if (code !== 0) throw new Error(`${mode} exited with ${reason ?? "code " + code} for PID ${pid}.`);

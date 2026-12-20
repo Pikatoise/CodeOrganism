@@ -82,6 +82,8 @@ The probe needs read access to `/proc/<pid>/task/*/schedstat` and `stat`. It exa
 
 ## Managed method CPU sampling
 
+On the disposable GitHub-hosted Linux runners, the perf job temporarily sets `kernel.perf_event_paranoid` to 2 if the initial policy is more restrictive, then restores the original value on exit. This permits user-space sampling under the same account. The standard collection job runs with the original kernel policy. On shared hosts, use the permissions chosen by your administrator.
+
 Start a CoreCLR target with `DOTNET_PerfMapEnabled=3`. Install a compatible Linux `perf`, keep the target and collector in the same PID and temporary-directory namespaces, and use an account that can profile the target. Run `probe-linux-methods <pid> <seconds>` for JSON, or pass the producer credential on stdin and run `publish-linux-methods <pid> <loopback-origin> <seconds>` to show the completed capture in the map. Captures last 1–30 seconds and keep the target running.
 
 The collector records Linux user-mode CPU-clock samples at 99 Hz and uses each sample's reported period. It resolves JIT instruction addresses through the target's perf map. Missing or ambiguous ranges remain unresolved. Recording stops at 16 MiB and reads at most 8 MiB of symbols. JSON reports show up to 512 methods. The viewer shows up to 256 and groups additional samples under **Other methods**. This scope provides leaf CPU estimates for JIT-managed methods. It excludes call stacks, kernel CPU, waits and method attribution for code outside the perf map.
