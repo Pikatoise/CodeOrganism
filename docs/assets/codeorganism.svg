@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="512" height="512">
+  <title>CodeOrganism</title>
+  <defs>
+    <linearGradient id="cell" x2=".7" y2="1">
+      <stop stop-color="#93ffed"/><stop offset="1" stop-color="#12c4b3"/>
+    </linearGradient>
+    <radialGradient id="pulse">
+      <stop stop-color="#ffbf47" stop-opacity=".46"/><stop offset="1" stop-color="#ffbf47" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="128" height="128" rx="31" fill="#0c1726"/>
+  <path d="M99 33A45 45 0 1 0 99 95" stroke="url(#cell)" stroke-width="12" stroke-linecap="round" fill="none"/>
+  <path d="M50 22 69 64 25 80M69 64 89 103M69 64 105 64" stroke="#47d9c6" stroke-width="5" fill="none"/>
+  <g fill="#94ffeb">
+    <circle cx="50" cy="22" r="10"/><circle cx="25" cy="80" r="10"/>
+    <circle cx="89" cy="103" r="10"/><circle cx="105" cy="64" r="7"/>
+  </g>
+  <circle cx="69" cy="64" r="31" fill="url(#pulse)"/>
+  <circle cx="69" cy="64" r="15" fill="#ffba44" stroke="#0c1726" stroke-width="4"/>
+</svg>
