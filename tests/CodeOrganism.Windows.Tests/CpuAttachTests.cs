@@ -7,6 +7,8 @@ using CodeOrganism.Workload;
 
 namespace CodeOrganism.Windows.Tests;
 
+// ETW kernel sampling and the workload timing budget are shared across live fixtures.
+[Collection("Windows capture")]
 public class CpuAttachTests
 {
     [Theory]

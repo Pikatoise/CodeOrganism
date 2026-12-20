@@ -8,6 +8,7 @@ using Xunit.Abstractions;
 
 namespace CodeOrganism.Windows.Tests;
 
+[Collection("Windows capture")]
 public class AllocationTests(ITestOutputHelper output)
 {
     [Fact]

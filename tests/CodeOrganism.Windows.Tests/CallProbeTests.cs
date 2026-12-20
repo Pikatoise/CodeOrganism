@@ -5,6 +5,7 @@ using CodeOrganism.Protocol;
 
 namespace CodeOrganism.Windows.Tests;
 
+[Collection("Windows capture")]
 public class CallProbeTests
 {
     [Fact]

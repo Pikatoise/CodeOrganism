@@ -10,6 +10,7 @@ using Xunit.Abstractions;
 
 namespace CodeOrganism.Windows.Tests;
 
+[Collection("Windows capture")]
 public sealed class CallCounterBenchmarks(ITestOutputHelper output)
 {
     private const int Iterations = 500_000;
