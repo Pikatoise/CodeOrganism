@@ -1,6 +1,6 @@
 # 23. Import and export standard profiles
 
-**Stage:** 4 · **Priority:** P2 · **Complexity:** High · **Status:** Complete for sample-count speedscope and map images
+**Stage:** 4 · **Priority:** P2 · **Complexity:** High · **Status:** Complete for bounded speedscope, pprof, EventPipe conversion and map images
 
 ## Problem and objective
 JSON snapshots cannot reconstruct stack traces.
@@ -13,7 +13,7 @@ After stack store, support weighted sampled speedscope JSON; investigate .nettra
 - [x] Add tests for the main workflow, error handling and regressions.
 - [x] Update documentation and record verified limitations.
 
-The [export guide](../../guides/investigation.md#local-recordings-and-export) describes round-trip support and the remaining format adapters.
+The [export guide](../../guides/investigation.md#open-a-stack-profile) covers sampled and evented speedscope profiles, pprof metric selection, and local conversion of managed thread-time traces. The [profile tests](../../../tests/browser/profiles.spec.ts) exercise time weights, frame locations, malformed input, round trips and a real EventPipe recording. Export combines equal paths and omits unselected threads.
 
 ## Dependencies
 17, 21

@@ -90,9 +90,29 @@ Open **Recording** and select **Start recording** to capture an active source. N
 
 Open the file from the same dialog after restarting the local host. The replay uses the recorded timeline and method history without a target process or an internet connection. A truncated final record can be recovered from the preceding complete records. Replay uses a separate history and **Exit replay** returns to the live source. The browser keeps recordings local.
 
-The stack explorer can export sample-count profiles to speedscope JSON. The importer supports its sampled format with unit `none`, positive integer weights and bounded frame references. Imported stack counts supply self and inclusive proportions. CPU durations and call counts stay unavailable. **Save map PNG** exports the displayed canvas with its metric legend. **Save map SVG** exports vector branches, nodes, labels and a legend. Time-weighted profile import, `.nettrace` and pprof remain open. [Speedscope file format](https://www.speedscope.app/file-format-schema.json)
+**Save map PNG** exports the displayed canvas with its metric legend. **Save map SVG** exports vector branches, nodes, labels and a legend.
 
-The exported weighted fixture opened in a local copy of speedscope 1.25.0 in Edge with outside requests blocked. For `.nettrace` interop, `dotnet-trace convert --format Speedscope` provides an upstream conversion with less information than the original trace. A future adapter needs to preserve its time weights. pprof allows multiple sample types and units in a single profile. A pprof adapter needs explicit sample-type selection and stable location and function mapping. [dotnet-trace conversion](https://learn.microsoft.com/en-us/dotnet/core/diagnostics/dotnet-trace#dotnet-trace-convert) · [pprof profile schema](https://github.com/google/pprof/blob/main/proto/profile.proto)
+### Open a stack profile
+
+In **Recording**, use **Open recording** to select a local file. If the file contains multiple threads or sample types, choose one under **Profile or sample type** and select **Open profile**. The map ranks methods by inclusive weight. The stack explorer shows the contribution of each path. A thread-time sample can include time spent waiting. No imported weight establishes an exact call count or an on-CPU measurement.
+
+| Input | Supported data |
+| --- | --- |
+| [speedscope JSON](https://www.speedscope.app/file-format-schema.json) | Sampled stacks with positive count, byte or time weights. Counts and bytes must be integers. Balanced open and close events contribute elapsed time once per active stack. Gaps without an active frame mark coverage partial. |
+| [pprof](https://github.com/google/pprof/blob/main/proto/profile.proto) | Raw or gzip-compressed protobuf with count, byte or time samples. Choose one metric at a time. The reader expands inline frames, retains unresolved locations and rejects negative weights. |
+| EventPipe `.nettrace` | Convert a short managed thread-time capture to speedscope locally, then open the resulting JSON. |
+
+From the extracted Windows ZIP, run the following in PowerShell with a trace you trust. Choose a new output filename.
+
+```powershell
+.\connector\CodeOrganism.Connector.DotNet.exe convert-nettrace .\workload.nettrace .\workload.speedscope.json
+```
+
+The command accepts up to 64 MiB, limits processing to one million events, and rejects lost or truncated traces. It uses local symbols and leaves the input intact. Keep the original for event-level investigation. [dotnet-trace conversion](https://learn.microsoft.com/en-us/dotnet/core/diagnostics/dotnet-trace#dotnet-trace-convert) also produces speedscope files.
+
+The browser accepts up to 8 MiB per file, including decompressed data. A profile can contain up to 4,096 frames. The selected metric must fit 256 distinct paths, 128 frames per path and 4,096 frame references across those paths. Time units range from seconds to nanoseconds. Capture a shorter interval if a profile exceeds the limits.
+
+In the stack explorer, **Export speedscope** saves a sampled profile and **Export pprof** saves a compressed profile with time weights rounded to nanoseconds. Export groups identical stacks and keeps only the selected metric and referenced frames. It discards event ordering and unrelated thread data. Check names and source paths before sharing. Recording redaction applies to `.cosession` files only.
 
 ## Allocation types
 

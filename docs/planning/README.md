@@ -1,6 +1,6 @@
 # Planning
 
-The [roadmap](roadmap.md) lists open follow-ups and links to all 27 task records. Task IDs retain their original numbering.
+The [roadmap](roadmap.md) lists the release scope and links to all 27 task records. Task IDs retain their original numbering.
 
 ## Reviews and design background
 

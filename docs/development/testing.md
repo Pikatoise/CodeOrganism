@@ -41,7 +41,9 @@ To check allocation ranking on a live target, run `dotnet run --project samples/
 
 The Windows connector estimates CPU from ETW on-CPU stack sampling and managed allocation rate from weighted .NET EventPipe allocation ticks. The Inspector displays the unit, window and any estimate or partial coverage beside the current reading. The method ranking shows the highest observed rates during the session, with covered-only call counts shown separately from complete rates.
 
-Set `CODEORGANISM_TEST_BUNDLE` to the absolute publish directory to run Playwright against the offline bundle from outside the repository. [Publish the Windows x64 bundle](../guides/windows-release.md).
+Set `CODEORGANISM_TEST_BUNDLE` to the absolute extracted directory to run Playwright against the offline bundle from outside the repository. Set `CODEORGANISM_TEST_SELF_CONTAINED=1` to restrict the host's runtime search paths. The harness and sample workloads still use the development tools. See the [Windows packaging guide](../guides/windows-release.md) and [CI matrix](windows-ci.md).
+
+Run `npm.cmd --prefix tests/browser test -- profiles.spec.ts` to check offline speedscope and pprof imports, exports, invalid inputs and conversion of an actual EventPipe recording. The same suite exercises the built connector DLL in source mode and the packaged executable in bundle mode.
 
 ## Acceptance matrix
 
@@ -74,7 +76,7 @@ Open fullscreen using the button at the lower-right corner of the map. Drag each
 
 - **Top modules**: Publish measurements for more than eight modules in alternating windows. Omit a prior module reading and reconnect after a later window. Verify the row retains its value and original interval. Publish a covered zero, then switch metrics and start a new session.
 - **Fullscreen selection**: Drag from the map and its panel headings, move and toggle each panel, and verify no browser text selection appears. Exercise zoom input, scrolling and keyboard navigation.
-- **Live call profiler**: Publish the [Windows x64 bundle](../guides/windows-release.md) with the C++ toolset and .NET Framework 4.8 SDK installed. Start the ordinary Release console workload with `--benchmark 37 --pipe`. Choose its PID, check **Profile method calls**, and attach. Enter `run` once to let the profiler instrument the first calls. Wait for complete idle windows, enter `run` again, and verify that complete counts for `BusyAlpha` and `BusyBeta` each sum to 37. Detach and enter `run` to verify the target still responds. Repeat with the ordinary `Workload.Web` build and verify Calls and Combined while its CPU phases run.
+- **Live call profiler**. Publish the [Windows x64 bundle](../guides/windows-release.md) with the C++ toolset and .NET Framework 4.8 SDK installed. Start the ordinary Release console workload with `--benchmark 37 --pipe`. Choose its PID, check **Profile method calls**, enter `Workload.Console.dll` under **DLL file name**, and attach. Enter `run` once to let the profiler instrument the first calls. Wait for complete idle windows, enter `run` again, and verify that complete counts for `BusyAlpha` and `BusyBeta` each sum to 37. Detach and enter `run` to verify the target still responds. Repeat with the ordinary `Workload.Web` build, selecting `Workload.Web.dll`. Verify Calls and Combined while its CPU phases run.
 
 The live profiler selects up to 512 file-backed managed methods. It skips generic methods and IL bodies with exception-handling sections. A complete window requires two covered checkpoints for a method marked `NoInlining`. Other instrumented methods report covered entries only because old inlined native code can remain active. If the profiler cannot attach, the control panel reports the reason and attempts CPU and allocation collection. CoreCLR may keep the profiler loaded after ReJIT with inliners, which can block another profiler attach until process exit.
 

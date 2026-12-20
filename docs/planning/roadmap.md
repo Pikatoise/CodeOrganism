@@ -1,13 +1,15 @@
 # Roadmap
 
-## Open follow-ups
+## Version 0.1.0
 
-| Area | Remaining work |
+The [release report](../validation/release-0.1.0.md) describes the checks and the boundaries of the supported configurations.
+
+| Area | Delivery |
 | --- | --- |
-| [Windows package](tasks/02-release-packaging.md) | Verify the self-contained ZIP on a clean Windows 11 x64 machine and publish the bundle with its release notes and checksum. |
-| [GitHub checks](tasks/03-ci-cd.md) | Configure required checks and the elevated Windows runner. |
-| [Profile formats](tasks/23-profile-formats.md) | Qualify time-weighted speedscope, .nettrace, and pprof adapters. |
-| [Linux support](tasks/26-linux-docker.md) | Qualify perf sampling on Alpine and ARM64 and investigate Linux off-CPU time. |
+| [Windows package](tasks/02-release-packaging.md) | A self-contained ZIP with a launcher, notices, SHA-256 and release notes. Verification uses isolated runtime discovery on Windows 11 x64 and hosted Windows runners. |
+| [GitHub checks](tasks/03-ci-cd.md) | Managed and browser tests, packaging, elevated Windows diagnostics and four Linux jobs gate the release. |
+| [Profile formats](tasks/23-profile-formats.md) | Time-weighted and evented speedscope input, pprof import and export, and local conversion of managed EventPipe traces. |
+| [Linux support](tasks/26-linux-docker.md) | Ubuntu and Alpine on x64 and ARM64, optional perf method sampling and a per-thread off-CPU estimate. |
 
 ## Delivery history
 
@@ -18,8 +20,8 @@ The original task IDs, priorities, and dependencies are retained for reference. 
 | Task | Priority | Complexity | Dependencies | Recorded status |
 |---|---|---|---|---|
 | [01. Synchronize branches and documentation](tasks/01-sync-main.md) | P0 | Low | — | Complete |
-| [02. Ready-to-run releases and simple launch](tasks/02-release-packaging.md) | P0 | Medium | 01 | Implemented, clean-machine verification pending |
-| [03. CI/CD and compatibility matrix](tasks/03-ci-cd.md) | P0 | Medium | 01 | Implemented, GitHub setup pending |
+| [02. Ready-to-run releases and simple launch](tasks/02-release-packaging.md) | P0 | Medium | 01 | Verified with isolated runtime paths |
+| [03. CI/CD and compatibility matrix](tasks/03-ci-cd.md) | P0 | Medium | 01 | Hosted checks for Windows and Linux |
 | [04. Optimize Canvas and adaptive rendering](tasks/04-render-performance.md) | P0 | High | 03 | Qualified on the Windows reference fixture |
 | [05. Qualify the native CoreCLR profiler](tasks/05-native-profiler-validation.md) | P0 | High | 03 | Qualified on Windows x64 fixtures |
 
@@ -55,12 +57,12 @@ The original task IDs, priorities, and dependencies are retained for reference. 
 | [20. Stable method identity across runs](tasks/20-stable-method-identity.md) | P1 | High | 11 | Complete for file-backed methods |
 | [21. Recording & Replay](tasks/21-recording-replay.md) | P1 | High | 10, 11, 17, 20 | Complete for bounded local recordings |
 | [22. Diff Mode and regressions](tasks/22-comparison.md) | P1 | Medium | 20, 21 | Complete |
-| [23. Import and export standard profiles](tasks/23-profile-formats.md) | P2 | High | 17, 21 | Complete for sample-count speedscope and map images |
+| [23. Import and export standard profiles](tasks/23-profile-formats.md) | P2 | High | 17, 21 | Complete for bounded profiles and map images |
 
 ### Stage 5. Ecosystem
 
 | Task | Priority | Complexity | Dependencies | Recorded status |
 |---|---|---|---|---|
-| [26. Linux and Docker](tasks/26-linux-docker.md) | P2 | High | 11, 13 | Complete for the verified Linux x64 configurations |
+| [26. Linux and Docker](tasks/26-linux-docker.md) | P2 | High | 11, 13 | Covered by the Linux matrix and scheduler tests |
 | [28. Connector SDK and ecosystem](tasks/28-connector-sdk.md) | P2 | Medium | 11 | Complete for v1 |
 | [29. First additional language: Python or Node.js](tasks/29-second-language.md) | P2 | High | 28, 17 | Complete for the Node.js connector |

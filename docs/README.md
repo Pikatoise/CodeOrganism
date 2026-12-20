@@ -7,7 +7,7 @@ Start with the [Windows quick start](../README.md#quick-start) or [Linux and Doc
 | Guide | Covers |
 | --- | --- |
 | [Read the runtime map](guides/read-the-map.md) | Metrics, ranking, fullscreen, snapshots, comparisons, and Windows compatibility |
-| [Investigate runtime activity](guides/investigation.md) | Focus, code filters, time ranges, diagnostics modes, stacks, recordings, and export |
+| [Investigate runtime activity](guides/investigation.md) | Focus, code filters, time ranges, diagnostics modes, stacks, recordings, speedscope, pprof, and EventPipe conversion |
 | [Run on Linux or in Docker](guides/linux-docker.md) | Runtime requirements, Docker configuration, and optional perf sampling |
 | [Package for Windows](guides/windows-release.md) | Offline ZIP, checksum, and framework-dependent publish |
 | [Publish from an external connector](guides/external-connectors.md) | Local authorization and PowerShell, C#, and Node.js examples |
@@ -30,10 +30,11 @@ Start with the [Windows quick start](../README.md#quick-start) or [Linux and Doc
 
 ## Recorded results
 
+- [Release 0.1.0 verification](validation/release-0.1.0.md)
 - [Initial runtime map acceptance](validation/mvp.md)
 - [Packaged browser acceptance](validation/map-usability.md)
 - [Call probe counts and cost](validation/call-probes.md)
 - [Rendering performance](validation/render-performance.md)
 - [README walkthrough](validation/readme.md)
 
-For open work, task history, audits, and offline concepts, see [Planning](planning/README.md).
+For the release scope, task history, audits, and offline concepts, see [Planning](planning/README.md).
