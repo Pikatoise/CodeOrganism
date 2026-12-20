@@ -145,6 +145,8 @@ const russian: Record<string, string> = {
   "Poll included GC activity or exceptions.": "Замер зафиксировал сборку мусора или исключения.",
   "Stacks": "Стеки",
   "Sampled stacks": "Стеки из замеров",
+  "Stack profile": "Профиль стеков",
+  "Open Stacks for the flame graph and hot paths.": "Открой стеки, чтобы увидеть флейм-граф и горячие пути.",
   "Close": "Закрыть",
   "Find frame": "Найти кадр",
   "Reset zoom": "Сбросить масштаб",
@@ -152,6 +154,9 @@ const russian: Record<string, string> = {
   "Flame graph": "Флейм-граф",
   "Hot paths": "Горячие пути",
   "Self CPU samples": "Замеры ЦП в самом методе",
+  "Self weight": "Вес самого метода",
+  "Inclusive weight": "Вес с учётом вложенных вызовов",
+  "Unresolved leaves": "Неразрешённые конечные кадры",
   "Inclusive CPU samples": "Замеры ЦП с учётом вложенных вызовов",
   "retained stack samples": "сохранённых замеров стека",
   "unresolved leaves": "неразрешённых конечных кадров",
@@ -165,6 +170,10 @@ const russian: Record<string, string> = {
   "Start recording": "Начать запись",
   "Stop and save": "Остановить и сохранить",
   "Open recording": "Открыть запись",
+  "Profile or sample type": "Профиль или тип измерения",
+  "Open profile": "Открыть профиль",
+  "Local files up to 8 MiB · .cosession, speedscope JSON or pprof": "Локальные файлы до 8 МиБ · .cosession, speedscope JSON или pprof",
+  "The profile is invalid or exceeds the size limit.": "Профиль повреждён или превышает лимит размера.",
   "Exit replay": "Выйти из воспроизведения",
   "Replay": "Воспроизведение",
   "Last recorded window": "Последний записанный интервал",
@@ -229,6 +238,9 @@ const russian: Record<string, string> = {
   "Save map PNG": "Сохранить карту PNG",
   "Save map SVG": "Сохранить карту SVG",
   "Export speedscope": "Экспортировать в speedscope",
+  "Export pprof": "Экспортировать в pprof",
+  "The profile could not be exported.": "Не удалось экспортировать профиль.",
+  "pprof needs positive whole samples, bytes or nanoseconds.": "Для pprof нужны положительные целые значения в замерах, байтах или наносекундах.",
   "Runtime map. Use arrow keys to pan and plus or minus to zoom.": "Карта выполнения. Используй стрелки для перемещения, плюс и минус для масштаба.",
   "Attach to a running .NET process to see its activity.": "Подключись к запущенному процессу .NET, чтобы увидеть его активность.",
   "Line: observed stack link": "Линия: связь в стеке вызовов",
@@ -352,7 +364,7 @@ export function localizeMarkup() {
     ".attach label:not(.call-profiling), #call-scope legend, #call-scope small, #diagnostic-mode option, .call-profiling span, #attach, #detach, #map-title, .metrics button, #reset-view, #collapse-all, " +
     "#focus-controls label, #focus-direction option, #pin-focus, " +
     "#toggle-filters, #map-filters label:not(.check), #map-filters .check span, #code-scope option, #reset-filters, #selection-filtered, " +
-    "#metric-caption, #metric-legend, #branch-legend, #map-empty, #attach-progress span:last-child, #save-snapshot, #save-map-image, #save-map-svg, #save-speedscope, " +
+    "#metric-caption, #metric-legend, #branch-legend, #map-empty, #attach-progress span:last-child, #save-snapshot, #save-map-image, #save-map-svg, #save-speedscope, #save-pprof, " +
     "#ranking-title, .ranking-scope label, #ranking-scope option, #ranking-control label, #rank-metric, " +
     ".ranking-filter label, #rank-no-matches, #history-label, " +
     "#inspector-title, #selection-name, #groups-title, #caller-heading, #callee-heading, #no-callers, #no-callees, " +
@@ -360,7 +372,7 @@ export function localizeMarkup() {
     + ", #toggle-timeline, #timeline-metrics span, #timeline label, #apply-range, #runtime-counters h3, " +
     "#open-stacks, #stack-heading, #stack-explorer form button, #stack-explorer label, #reset-stacks, #inspect-stack-frame, #flame-title, #hot-path-title, " +
     "#open-recording, #exit-replay, #recording-heading, #recording-dialog form button, #recording-dialog label:not(.check), " +
-    "#recording-dialog .check span, #start-recording, #stop-recording, #allocation-types h3, #allocation-types a, " +
+    "#recording-dialog .check span, #start-recording, #stop-recording, #open-profile, #profile-help, #allocation-types h3, #allocation-types a, " +
     "#open-diff, #clear-diff, #diff-legend, #diff-heading, #diff-dialog form button, .diff-controls label, #diff-sort option, " +
     "#diff-metric option, #diff-map, #diff-export, .diff-results th"
   )].map(element => [element, element.textContent ?? ""] as const);

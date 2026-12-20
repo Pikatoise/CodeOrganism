@@ -7,7 +7,7 @@ public sealed record AttachTarget(int Pid, DateTime? StartedUtc = null, bool Pro
     CallProfileScope? CallScope = null)
 {
     [JsonIgnore]
-    public bool HasValidCallScope => CallScope is null || ProfileCalls && !CpuOnly && CallScope.IsValid;
+    public bool HasValidCallScope => ProfileCalls ? !CpuOnly && CallScope is { IsValid: true } : CallScope is null;
 }
 
 public sealed record CallProfileScope(string AssemblyFile, string? TypeName = null, Guid? ModuleVersion = null,

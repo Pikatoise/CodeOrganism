@@ -15,7 +15,8 @@ public static class CpuCollector
 {
     private const int SampleIntervalMs = 1;
     public static CpuCaptureResult Capture(int processId, DateTime expectedStartUtc, Action<CpuSample> publish,
-        CancellationToken stop, Action<CpuStack>? publishStack = null, ManagedCodeIndex? code = null)
+        CancellationToken stop, Action<CpuStack>? publishStack = null, ManagedCodeIndex? code = null,
+        Action<int>? observeEventsLost = null)
     {
         if (!OperatingSystem.IsWindows() || !Environment.Is64BitProcess)
             throw new PlatformNotSupportedException("CPU sampling requires a 64-bit Windows process.");
@@ -49,14 +50,21 @@ public static class CpuCollector
             var index = code ?? new ManagedCodeIndex();
             var samples = 0;
             var stackWalks = 0;
+            var nextLossCheck = Environment.TickCount64;
             double? observedSampleInterval = null;
 
             source.Kernel.PerfInfoCollectionStart += entry => ObserveInterval(entry.SampleSource, entry.NewInterval);
             source.Kernel.PerfInfoSetInterval += entry => ObserveInterval(entry.SampleSource, entry.NewInterval);
             source.Kernel.PerfInfoSample += sample =>
             {
-                if (halt.IsCancellationRequested || sample.ProcessID != processId || sample.NonProcess)
-                    return;
+                if (halt.IsCancellationRequested) return;
+                // Only the session has a live loss count. Poll before PID filtering so idle targets see loss too.
+                if (observeEventsLost is not null && Environment.TickCount64 >= nextLossCheck)
+                {
+                    observeEventsLost(trace.EventsLost);
+                    nextLossCheck = Environment.TickCount64 + 100;
+                }
+                if (sample.ProcessID != processId || sample.NonProcess) return;
 
                 samples++;
                 var method = index.Resolve((ulong)sample.InstructionPointer);

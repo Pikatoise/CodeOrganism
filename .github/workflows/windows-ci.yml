@@ -1,15 +1,22 @@
-name: Windows CI
+name: Release checks
 
 on:
   pull_request:
   push:
     branches: [master]
     tags: ['v*']
+  workflow_dispatch:
 
 permissions:
   contents: read
 
+env:
+  PLAYWRIGHT_HTML_OPEN: never
+
 jobs:
+  linux:
+    uses: ./.github/workflows/linux-ci.yml
+
   managed:
     name: Managed and browser
     runs-on: windows-2025
@@ -17,11 +24,13 @@ jobs:
     env:
       CODEORGANISM_TEST_ETW: '0'
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-dotnet@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
         with:
           dotnet-version: '10.0.x'
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: '24'
       - name: Build and test .NET
@@ -47,7 +56,7 @@ jobs:
           npm.cmd --prefix src/web audit --audit-level=high
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           npm.cmd --prefix tests/browser audit --audit-level=high
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()
         with:
           name: windows-managed-browser-results
@@ -63,39 +72,40 @@ jobs:
     env:
       CODEORGANISM_TEST_ETW: '0'
       CODEORGANISM_TEST_SELF_CONTAINED: '1'
+    outputs:
+      bundle: ${{ steps.package.outputs.bundle }}
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-dotnet@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
         with:
           dotnet-version: '10.0.x'
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: '24'
       - name: Build profiler, publish and verify archive
+        id: package
         run: |
           $version = if ($env:GITHUB_REF_TYPE -eq 'tag') { $env:GITHUB_REF_NAME.Substring(1) } else { "0.0.0-ci.$env:GITHUB_RUN_NUMBER" }
           ./tools/Publish-WindowsRelease.ps1 -Version $version
           $name = "CodeOrganism-$version-win-x64"
-          $zip = "build/releases/$name.zip"
-          $expected = (Get-Content -LiteralPath "$zip.sha256").Split(' ')[0]
-          if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ine $expected) {
-            throw 'Release archive checksum mismatch.'
-          }
-          Expand-Archive -LiteralPath $zip -DestinationPath $env:RUNNER_TEMP
-          "CODEORGANISM_TEST_BUNDLE=$(Join-Path $env:RUNNER_TEMP $name)" >> $env:GITHUB_ENV
+          $bundle = ./tools/Expand-WindowsRelease.ps1 -Archive "build/releases/$name.zip" -Destination $env:RUNNER_TEMP
+          "CODEORGANISM_TEST_BUNDLE=$bundle" >> $env:GITHUB_ENV
+          "bundle=$name" >> $env:GITHUB_OUTPUT
       - name: Test the extracted archive in Edge
         run: |
           dotnet build samples/Workload.Console -c Release
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           npm.cmd --prefix tests/browser ci --no-audit
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          npm.cmd --prefix tests/browser test -- offline-bundle.spec.ts --reporter=list,html
-      - uses: actions/upload-artifact@v7
+          npm.cmd --prefix tests/browser test -- offline-bundle.spec.ts profiles.spec.ts --reporter=list,html
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()
         with:
           name: windows-package-results
           path: tests/browser/playwright-report
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: windows-x64-release
           path: |
@@ -105,15 +115,22 @@ jobs:
           if-no-files-found: error
           compression-level: 0
 
+  diagnostics:
+    needs: native
+    uses: ./.github/workflows/windows-etw.yml
+    with:
+      bundle: ${{ needs.native.outputs.bundle }}
+
   release:
     name: Publish tagged release
     if: github.event_name == 'push' && github.ref_type == 'tag'
-    needs: [managed, native]
+    needs: [managed, native, diagnostics, linux]
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: windows-x64-release
       - env:
@@ -121,4 +138,6 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           name="CodeOrganism-${GITHUB_REF_NAME#v}-win-x64"
-          gh release create "$GITHUB_REF_NAME" "$name.zip" "$name.zip.sha256" --verify-tag --notes-file "$name.md"
+          sha256sum --check "$name.zip.sha256"
+          gh release create "$GITHUB_REF_NAME" "$name.zip" "$name.zip.sha256" "$name.md" \
+            --verify-tag --title "CodeOrganism $GITHUB_REF_NAME" --notes-file "$name.md"

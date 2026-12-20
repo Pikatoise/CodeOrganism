@@ -11,7 +11,8 @@ public sealed class ManagedCodeIndex
     private readonly object gate = new();
     private readonly SortedList<ulong, (ulong End, CpuMethod Method)> methods = new();
     private readonly Dictionary<long, (string Name, string? Library, string Path, Lazy<ModuleIdentity?> Identity)> modules = new();
-    public bool Truncated { get; private set; }
+    private volatile bool truncated;
+    public bool Truncated => truncated;
 
     internal void Track(TraceEventSession trace, TraceEventDispatcher source, int pid, CancellationToken stop)
     {
@@ -61,6 +62,8 @@ public sealed class ManagedCodeIndex
             if (modules.TryGetValue(id, out var module) && module.Path == path) return;
             if (modules.Count < 2_000 || modules.ContainsKey(id))
                 modules[id] = (Path.GetFileNameWithoutExtension(path), library, path, new(() => ModuleIdentity.Read(path)));
+            else
+                truncated = true;
         }
     }
 
@@ -100,7 +103,7 @@ public sealed class ManagedCodeIndex
         lock (gate)
         {
             if (methods.Count >= 32_768 && !methods.ContainsKey(address))
-                Truncated = true;
+                truncated = true;
             else
                 methods[address] = (address + (ulong)size, method);
         }

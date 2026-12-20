@@ -160,14 +160,14 @@ function receive(snapshot: Snapshot) {
   liveHistory.record(snapshot);
   recording.capture(snapshot);
   recording.show(snapshot, Boolean(replay));
+  online = true;
+  controls.externalLive(snapshot.state === "live" || snapshot.state === "connecting");
   if (replay) return;
   if (paused) {
     updateHistory();
     updateMethodHistory();
     if (displayed) timeline.show(history, displayed);
   }
-  online = true;
-  controls.externalLive(snapshot.state === "live" || snapshot.state === "connecting");
   const requestedSource = attaching && snapshot.sessionId !== attaching.previousSession &&
     snapshot.source.target === `PID ${attaching.pid}`;
   if (requestedSource && snapshot.state === "live" && paused) {
@@ -305,6 +305,7 @@ saveMapSvg.addEventListener("click", () => {
   if (svg) download(svg, "CodeOrganism-map.svg");
 });
 function imageLegend(effects: boolean) {
+  if (displayed?.stackProfile?.origin) return [t("Stack profile"), t("Line: observed stack link")].join(" · ");
   const metrics = mode === "combined" ? metricIds.filter(metric => displayed?.capabilities.some(row => row.metric === metric)) : [mode];
   return [...metrics.filter(metric => effects || metric === "allocation").map(metric => t(metricDetails[metric].legend)),
     t("Line: observed stack link"), !diffLegend.hidden && t("Orange: higher rate · Blue: lower rate")].filter(Boolean).join(" · ");
@@ -442,11 +443,14 @@ function render() {
     if (option.text !== label) option.text = label;
   }
   rankingMetric.value = rankBy;
-  transitionText(metricCaption, t(mode === "combined" ? "Combined activity" : metricDetails[mode].description));
-  transitionText(metricLegend, visibleMetrics.map(id => t(metricDetails[id].legend)).join(" · "));
+  const imported = displayed.stackProfile?.origin;
+  transitionText(metricCaption, imported ? [t("Stack profile"), imported.metric, displayed.source.label].filter(Boolean).join(" · ")
+    : t(mode === "combined" ? "Combined activity" : metricDetails[mode].description));
+  transitionText(metricLegend, imported ? t("Open Stacks for the flame graph and hot paths.")
+    : visibleMetrics.map(id => t(metricDetails[id].legend)).join(" · "));
   empty.hidden = displayed.nodes.length > 0;
-  pauseButton.disabled = displayed.nodes.length === 0;
-  saveSnapshotButton.disabled = displayed.nodes.length === 0;
+  pauseButton.disabled = displayed.nodes.length === 0 || Boolean(imported);
+  saveSnapshotButton.disabled = displayed.nodes.length === 0 || Boolean(imported);
   saveMapImage.disabled = displayed.nodes.length === 0;
   saveMapSvg.disabled = displayed.nodes.length === 0;
   rankFilter.disabled = displayed.nodes.length === 0;

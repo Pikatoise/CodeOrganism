@@ -10,9 +10,15 @@ namespace CodeOrganism.Connector.DotNet;
 
 public static class ObservationPublisher
 {
-    public static async Task<CpuCaptureResult> RunAsync(ConnectorClient client, int pid, DateTime startUtc, CancellationToken stop,
+    public static Task<CpuCaptureResult> RunAsync(ConnectorClient client, int pid, DateTime startUtc, CancellationToken stop,
         Func<int, Func<ConnectorBatch, CancellationToken, Task>, CancellationToken, Task<CpuCaptureResult>>? collect = null,
         bool includeAllocations = false, string? callMeasurementMethod = null,
+        string cpuMeasurementMethod = "windows-etw-on-cpu-sampling") =>
+        RunAsync(client, pid, startUtc, stop, collect, includeAllocations, () => callMeasurementMethod, cpuMeasurementMethod);
+
+    internal static async Task<CpuCaptureResult> RunAsync(ConnectorClient client, int pid, DateTime startUtc, CancellationToken stop,
+        Func<int, Func<ConnectorBatch, CancellationToken, Task>, CancellationToken, Task<CpuCaptureResult>>? collect,
+        bool includeAllocations, Func<string?> getCallMeasurementMethod,
         string cpuMeasurementMethod = "windows-etw-on-cpu-sampling")
     {
         using var target = Process.GetProcessById(pid);
@@ -22,10 +28,13 @@ public static class ObservationPublisher
             : [cpu];
         var requestId = Guid.NewGuid().ToString("N");
         var source = new ConnectorSource($"dotnet-{pid}-{startUtc.Ticks}", target.ProcessName, $"PID {pid}");
-        RegisteredSession? session = collect is null && !includeAllocations ? await RegisterAsync(false, stop) : null;
+        RegisteredSession? session = collect is null && !includeAllocations ? await RegisterAsync(null, stop) : null;
         var reason = EndReason.ProducerError;
         var cadence = Math.Max(200, session?.Limits.MinIntervalMs ?? 0);
         long? lastAccepted = null;
+        long? previousSequence = null;
+        var previousDelivered = true;
+        var carryGap = false;
         try
         {
             var result = collect is null
@@ -57,24 +66,44 @@ public static class ObservationPublisher
 
         async Task Publish(ConnectorBatch batch, CancellationToken active)
         {
-            session ??= await RegisterAsync(callMeasurementMethod is not null || batch.Loss.Any(x => x.Metric == Metric.Calls) ||
-                batch.Measurements.Any(x => x.Metric == Metric.Calls), active);
+            if (session is null)
+            {
+                var method = getCallMeasurementMethod();
+                if (batch.Loss.Any(x => x.Metric == Metric.Calls) || batch.Measurements.Any(x => x.Metric == Metric.Calls))
+                    method ??= CallCollector.MeasurementMethod;
+                session = await RegisterAsync(method, active);
+            }
             if (lastAccepted is { } accepted)
             {
                 // Private-pipe frames can queue while an HTTP request is retried.
                 var wait = TimeSpan.FromMilliseconds(session.Limits.MinIntervalMs + 15) - Stopwatch.GetElapsedTime(accepted);
                 if (wait > TimeSpan.Zero) await Task.Delay(wait, active);
             }
-            var published = await client.PublishAsync(session.SessionId, FitBatch(batch, session.Limits.MaxBatchBytes), active);
+            // Include the client's gap in the byte budget. Retries of the same sequence must stay identical.
+            if (previousSequence != batch.Sequence)
+            {
+                previousSequence = batch.Sequence;
+                carryGap = !previousDelivered;
+            }
+            if (carryGap && !batch.Loss.Any(loss => loss.Kind == LossKind.SourceGap))
+                batch = batch with { Loss = [.. batch.Loss, new(LossKind.SourceGap)] };
+            var outgoing = FitBatch(batch, session.Limits.MaxBatchBytes);
+            if (outgoing is null)
+            {
+                previousDelivered = false;
+                return;
+            }
+            var published = await client.PublishAsync(session.SessionId, outgoing, active);
+            previousDelivered = published.IsSuccess;
             if (published.IsSuccess) lastAccepted = Stopwatch.GetTimestamp();
             else if (published.Status != HttpStatusCode.TooManyRequests && (int)published.Status < 500)
                 throw ConnectionError(published);
         }
 
-        async Task<RegisteredSession> RegisterAsync(bool includeCalls, CancellationToken active)
+        async Task<RegisteredSession> RegisterAsync(string? callMethod, CancellationToken active)
         {
-            var registration = new Registration(requestId, ConnectorMessages.Version, source, includeCalls
-                ? [.. capabilities, new(Metric.Calls, "count", callMeasurementMethod ?? CallCollector.MeasurementMethod, Quality.Exact)]
+            var registration = new Registration(requestId, ConnectorMessages.Version, source, callMethod is not null
+                ? [.. capabilities, new(Metric.Calls, "count", callMethod, Quality.Exact)]
                 : capabilities);
             var reply = await client.RegisterAsync(registration, active);
             return reply.Session ?? throw ConnectionError(reply);
@@ -95,9 +124,10 @@ public static class ObservationPublisher
         using var profiler = OperatingSystem.IsWindows() && profilerNonce is { } nonce ? OpenProfilerReader(nonce) : null;
         using var captureStop = CancellationTokenSource.CreateLinkedTokenSource(stop);
         var capture = Task.Factory.StartNew(
-            () => CpuCollector.Capture(pid, startUtc, buffer.Add, captureStop.Token, buffer.Add, index),
+            () => CpuCollector.Capture(pid, startUtc, buffer.Add, captureStop.Token, buffer.Add, index, buffer.ObserveCpuEventsLost),
             CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
-        var allocations = includeAllocations ? CollectAllocationsAsync() : Task.CompletedTask;
+        var allocations = includeAllocations
+            ? CollectAllocationsAsync(pid, buffer, captureStop.Token, discoverCalls: !profilerNonce.HasValue) : Task.CompletedTask;
         var runtime = includeAllocations
             ? RuntimeCounters.CaptureAsync(pid, buffer.Add, buffer.MarkRuntimeLoss, captureStop.Token, buffer.Add) : Task.CompletedTask;
         try
@@ -106,7 +136,9 @@ public static class ObservationPublisher
             while (!capture.IsCompleted && await WaitForTickAsync(timer, stop))
             {
                 if (OperatingSystem.IsWindows() && profiler?.Read() is { } checkpoint) buffer.Add(checkpoint);
-                if (buffer.Take(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), cadence) is { } batch)
+                if (buffer.Take(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), cadence,
+                    runtimeUnavailable: includeAllocations && runtime.IsCompleted,
+                    allocationUnavailable: includeAllocations && allocations.IsCompleted) is { } batch)
                     await publish(batch, stop);
             }
 
@@ -122,21 +154,21 @@ public static class ObservationPublisher
             }
             await Task.WhenAll(allocations, runtime);
         }
+    }
 
-        async Task CollectAllocationsAsync()
+    internal static async Task CollectAllocationsAsync(int pid, CpuBatchBuffer buffer, CancellationToken stop,
+        bool discoverCalls = false)
+    {
+        try
         {
-            try
-            {
-                await AllocationCollector.CaptureAsync(pid, buffer.Add, buffer.MarkAllocationLoss, captureStop.Token,
-                    profilerNonce.HasValue ? null : buffer.Add);
-            }
-            catch (OperationCanceledException) when (captureStop.IsCancellationRequested) { }
-            catch (Exception error) when (error is DiagnosticsClientException or IOException or ObjectDisposedException or FormatException)
-            {
-                // A target that exits mid-block can leave a truncated EventPipe stream.
-                // CPU collection owns the target lifecycle and still reports that exit.
-                if (!captureStop.IsCancellationRequested) buffer.MarkAllocationLoss();
-            }
+            await AllocationCollector.CaptureAsync(pid, buffer.Add, buffer.MarkAllocationLoss, stop,
+                discoverCalls ? buffer.Add : null);
+        }
+        catch (Exception error) when (error is DiagnosticsClientException or IOException or InvalidDataException or
+            UnauthorizedAccessException or TimeoutException or ObjectDisposedException or FormatException or OperationCanceledException)
+        {
+            // CPU owns the target lifecycle. A completed reader makes every later allocation window incomplete.
+            if (!stop.IsCancellationRequested) buffer.MarkAllocationLoss();
         }
     }
 
@@ -156,22 +188,51 @@ public static class ObservationPublisher
     private static InvalidOperationException ConnectionError(ConnectorReply reply) =>
         new($"The local visualizer rejected the connector request ({(int)reply.Status}, {reply.Error?.Code ?? "unknown"}).");
 
-    private static ConnectorBatch FitBatch(ConnectorBatch batch, int maxBytes)
+    private static ConnectorBatch? FitBatch(ConnectorBatch batch, int maxBytes)
     {
-        if (JsonSerializer.SerializeToUtf8Bytes(batch, ConnectorMessages.Json).Length <= maxBytes) return batch;
-        batch = batch with { Nodes = [.. batch.Nodes.Select(node => node with { TypeName = null, Signature = null, Identity = null })] };
-        if (batch.StackProfile is { } profile &&
-            JsonSerializer.SerializeToUtf8Bytes(batch, ConnectorMessages.Json).Length > maxBytes)
+        bool Fits() => JsonSerializer.SerializeToUtf8Bytes(batch, ConnectorMessages.Json).Length <= maxBytes;
+
+        if (Fits()) return batch;
+        batch = batch with
+        {
+            Nodes = [.. batch.Nodes.Select(node => node with { TypeName = null, Signature = null, Identity = null })],
+            Loss = batch.Loss.Any(x => x.Kind == LossKind.TopologyLimit) ? batch.Loss : [.. batch.Loss, new(LossKind.TopologyLimit)]
+        };
+        if (batch.StackProfile is { } profile && !Fits())
         {
             batch = batch with
             {
                 StackProfile = new([null], [], profile.DroppedSamples + profile.Stacks.Sum(stack => stack.Samples), true)
             };
         }
-        if (batch.Runtime is { Events.Length: > 0 } runtime &&
-            JsonSerializer.SerializeToUtf8Bytes(batch, ConnectorMessages.Json).Length > maxBytes)
+        if (batch.Runtime is { Events.Length: > 0 } runtime && !Fits())
             batch = batch with { Runtime = runtime with { Events = [], Incomplete = true } };
-        return batch;
+        if (batch.Relationships.Length > 0 && !Fits())
+            batch = batch with { Relationships = [] };
+        if (Fits()) return batch;
+
+        // Keep the interval's observed work even when individual identities will not fit.
+        const string overflow = "batch-overflow";
+        var totals = new List<Observation>();
+        foreach (var group in batch.Measurements.GroupBy(x => x.Metric))
+        {
+            var value = group.Sum(x => x.Value ?? 0);
+            var quality = group.Any(x => x.Quality == Quality.Estimated) ? Quality.Estimated : Quality.Exact;
+            totals.Add(value > 0 && double.IsFinite(value) && (group.Key != Metric.Calls || value <= 9_007_199_254_740_991)
+                ? new(overflow, group.Key, value, quality, false)
+                : new(overflow, group.Key, null, Quality.Unavailable, false));
+        }
+        batch = batch with
+        {
+            Nodes = totals.Count == 0 ? [] : [new(overflow, NodeKind.Unresolved, "Unresolved (batch size limit)")],
+            Measurements = [.. totals]
+        };
+        if (Fits()) return batch;
+
+        var gap = batch.Loss.Any(loss => loss.Kind == LossKind.SourceGap);
+        batch = new(batch.Sequence, batch.StartMs, batch.EndMs, [], [], [],
+            gap ? [new(LossKind.SourceGap), new(LossKind.SourceEvents)] : [new(LossKind.SourceEvents)]);
+        return Fits() ? batch : null;
     }
 }
 
@@ -195,6 +256,7 @@ public sealed class CpuBatchBuffer(long epochMs, ManagedCodeIndex? code = null, 
     private long end;
     private long sequence;
     private long dropped;
+    private int observedCpuLoss;
     private bool allocationLoss;
     private bool runtimeLoss;
 
@@ -261,6 +323,16 @@ public sealed class CpuBatchBuffer(long epochMs, ManagedCodeIndex? code = null, 
         }
     }
 
+    public void ObserveCpuEventsLost(int total)
+    {
+        lock (gate)
+        {
+            if (total <= observedCpuLoss) return;
+            dropped += total - observedCpuLoss;
+            observedCpuLoss = total;
+        }
+    }
+
     public void Add(CpuSample sample)
     {
         lock (gate)
@@ -286,7 +358,7 @@ public sealed class CpuBatchBuffer(long epochMs, ManagedCodeIndex? code = null, 
         }
     }
 
-    public ConnectorBatch? Take(long now, int cadenceMs)
+    public ConnectorBatch? Take(long now, int cadenceMs, bool runtimeUnavailable = false, bool allocationUnavailable = false)
     {
         CpuSample[] ready;
         CpuStack[] walks;
@@ -298,8 +370,9 @@ public sealed class CpuBatchBuffer(long epochMs, ManagedCodeIndex? code = null, 
         long from, through, next, lost;
         lock (gate)
         {
-            // Allow modest reordering. The wall clock also advances an idle source's heartbeat.
-            var watermark = Math.Max(newest - 150, now - settlingDelayMs) - epochMs;
+            // Fast ETW samples cannot advance an independent EventPipe stream's delivery deadline.
+            var watermark = now - settlingDelayMs - epochMs;
+            if (!collectRuntime) watermark = Math.Max(watermark, newest - 150 - epochMs);
             hasCalls = latestCheckpoint is not null;
             if (discoverCalls && !hasCalls && now - epochMs < 3_000)
                 return null;
@@ -335,7 +408,7 @@ public sealed class CpuBatchBuffer(long epochMs, ManagedCodeIndex? code = null, 
             next = ++sequence;
             lost = dropped;
             dropped = 0;
-            allocationsIncomplete = allocationLoss;
+            allocationsIncomplete = allocationLoss || allocationUnavailable;
             allocationLoss = false;
             ready = [.. samples.Where(x => x.TimestampMs - epochMs < through)];
             walks = [.. stacks.Where(x => x.TimestampMs - epochMs < through)];
@@ -346,7 +419,7 @@ public sealed class CpuBatchBuffer(long epochMs, ManagedCodeIndex? code = null, 
             if (collectRuntime)
             {
                 runtime = new([.. runtimeCounters.Where(x => x.TimestampMs - epochMs < through)
-                    .Select(x => x with { TimestampMs = x.TimestampMs - epochMs })], runtimeLoss,
+                    .Select(x => x with { TimestampMs = x.TimestampMs - epochMs })], runtimeLoss || runtimeUnavailable,
                     [.. runtimeEvents.Where(x => x.TimestampMs - epochMs < through)
                         .Select(x => x with { TimestampMs = x.TimestampMs - epochMs })]);
                 runtimeCounters.RemoveAll(x => x.TimestampMs - epochMs < through);
@@ -359,7 +432,7 @@ public sealed class CpuBatchBuffer(long epochMs, ManagedCodeIndex? code = null, 
         var edges = new HashSet<GraphRelationship>();
         var totals = new Dictionary<(string Node, Metric Metric), double>();
         var unattributed = new HashSet<Metric>();
-        var truncated = false;
+        var truncated = code?.Truncated == true;
         var calls = new List<Observation>();
         var callsIncomplete = false;
         if (!profilerCalls) AddCalls();

@@ -135,6 +135,31 @@ public class SessionStoreTests
     }
 
     [Fact]
+    public void OnlyAZeroCoveringEveryMethodCanReplaceTheLastModuleReading()
+    {
+        var clock = new TestClock();
+        var store = new SessionStore(clock, Limits);
+        var session = store.Register(Source).Value!.SessionId;
+        var zero = new Observation("method", Metric.Calls, 0, Quality.Exact, true);
+        var other = zero with { NodeId = "other" };
+        var first = Batch(1, 0, [Module, Method, Method with { Id = "other" }]);
+        Assert.Equal(202, store.Publish(session, first with { Measurements = [.. first.Measurements, other] }).Status);
+
+        clock.Advance(100);
+        Assert.Equal(202, store.Publish(session, Batch(2, 100, []) with { Measurements = [zero] }).Status);
+        var partial = store.Read().Snapshot!;
+        Assert.Contains(partial.Measurements, row => row.NodeId == "module" &&
+            row is { Value: null, Quality: Quality.Unavailable, Complete: false });
+        Assert.Equal(new ModuleReading(new("module", Metric.Calls, 2, Quality.Exact, true), 0, 100),
+            Assert.Single(partial.ModuleLatest));
+
+        clock.Advance(100);
+        Assert.Equal(202, store.Publish(session, Batch(3, 200, []) with { Measurements = [zero, other] }).Status);
+        Assert.Equal(new ModuleReading(new("module", Metric.Calls, 0, Quality.Exact, true), 200, 300),
+            Assert.Single(store.Read().Snapshot!.ModuleLatest));
+    }
+
+    [Fact]
     public void RollsUpCoveredMethodsAndReportsTruncation()
     {
         var store = new SessionStore(new TestClock(), Limits);

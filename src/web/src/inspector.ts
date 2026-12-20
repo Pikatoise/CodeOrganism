@@ -3,6 +3,7 @@ import { displayedRate, methodLabel, metricDetails, toRate, type MetricId } from
 import { transitionText } from "./transition";
 import { isRussian, nodeLabel, number, t } from "./language";
 import { linkKey, summarize } from "./stack-profile";
+import { stackWeight } from "./imported-profile";
 
 const rank = document.querySelector<HTMLOListElement>("#cpu-ranking")!;
 const name = document.querySelector<HTMLElement>("#selection-name")!;
@@ -45,10 +46,11 @@ export function inspect(snapshot: Snapshot, graph: Projection, selected: string 
   if (library) for (const [id, readings] of metrics) {
     const available = graph.libraryModules.map(key => readings.get(key)).filter(row => row?.value != null);
     const total = available.reduce((sum, entry) => sum + (entry?.value ?? 0), 0);
-    if (available.length && Number.isFinite(total) && (id !== "calls" || Number.isSafeInteger(total))) {
+    const complete = available.length === graph.libraryModules.length && available.every(entry => entry?.complete);
+    if (available.length && (total > 0 || complete) && Number.isFinite(total) && (id !== "calls" || Number.isSafeInteger(total))) {
       readings.set(library.id, {
         nodeId: library.id, metric: id, quality: available.some(item => item?.quality === "estimated") ? "estimated" : "exact",
-        value: total, complete: available.length === graph.libraryModules.length && available.every(entry => entry?.complete)
+        value: total, complete
       });
     }
   }
@@ -56,7 +58,10 @@ export function inspect(snapshot: Snapshot, graph: Projection, selected: string 
 
   const byMethod = scope !== "modules";
   const sessionPeaks = scope === "methods" && !snapshot.range;
-  setText(rankMetric, [t(snapshot.range ? "Selected range" : sessionPeaks ? "Session peaks" : byMethod ? "This window" : "Last available reading"),
+  const imported = snapshot.stackProfile?.origin && snapshot.stackProfile;
+  const profile = imported && summarize(imported);
+  setText(rankMetric, imported ? t("Inclusive weight") :
+    [t(snapshot.range ? "Selected range" : sessionPeaks ? "Session peaks" : byMethod ? "This window" : "Last available reading"),
     t(definition.description), capability?.quality === "estimated" && t("estimated")].filter(Boolean).join(" · "));
   const query = filter.trim().toLowerCase();
   const candidates = snapshot.nodes.filter(node => {
@@ -77,6 +82,7 @@ export function inspect(snapshot: Snapshot, graph: Projection, selected: string 
   }
   const duration = (entry: WindowReading) => snapshot.range?.coveredMs ?? entry.endMs - entry.startMs;
   const ranked = candidates.sort((a, b) => {
+      if (profile) return (profile.inclusive.get(b.id) ?? 0) - (profile.inclusive.get(a.id) ?? 0);
       const left = rankings.get(a.id), right = rankings.get(b.id);
       if (left?.reading.value == null) return right?.reading.value == null ? 0 : 1;
       if (right?.reading.value == null) return -1;
@@ -98,6 +104,10 @@ export function inspect(snapshot: Snapshot, graph: Projection, selected: string 
   syncButtons(rank, rows, shown, node => choose(node, false), button => {
     if (button.dataset.node === selected) button.setAttribute("aria-current", "true");
     else button.removeAttribute("aria-current");
+    if (profile && imported) {
+      const weight = byMethod ? profile.inclusive.get(button.dataset.node!) : profile.total;
+      return weight === undefined ? t("Unavailable") : stackWeight(imported, weight, "sampled stacks");
+    }
     const entry = rankings.get(button.dataset.node!);
     const rate = displayedRate(entry?.reading, metric, entry ? duration(entry) : 0);
     if (entry?.reading.value == null) return rate;
@@ -111,7 +121,7 @@ export function inspect(snapshot: Snapshot, graph: Projection, selected: string 
   const parent = picked?.parentId ? index.get(picked.parentId) : undefined;
   hiddenSelection.hidden = !selected || !allowed || allowed.has(selected);
   transitionText(name, picked ? [parent && nodeLabel(parent), nodeLabel(picked)].filter(Boolean).join(" / ") : t("Select a node to inspect it."));
-  const stats = picked ? visibleMetrics.flatMap(id => {
+  const stats: string[][] = picked && !imported ? visibleMetrics.flatMap(id => {
     const row = metrics.get(id)?.get(picked.id);
     const label = t(metricDetails[id].label);
     const reading = displayedRate(row, id, interval);
@@ -140,13 +150,16 @@ export function inspect(snapshot: Snapshot, graph: Projection, selected: string 
       ...(row?.value != null ? [[field("Window"), `${number(snapshot.startMs!)}–${number(snapshot.endMs!)} ${t("ms")}`]] : [])
     ];
   }) : [];
-  if (picked) stats.push([t("Interval"), interval > 0 ? `${number(interval)} ${t("ms")}` : t("Unavailable")]);
+  if (picked && !imported) stats.push([t("Interval"), interval > 0 ? `${number(interval)} ${t("ms")}` : t("Unavailable")]);
+  if (picked?.kind === "module" && profile && imported)
+    stats.push([t("Inclusive weight"), stackWeight(imported, profile.total, "sampled stacks")]);
   if (picked?.kind === "method" && visibleMetrics.includes("cpu") && snapshot.stackProfile) {
-    const profile = summarize(snapshot.stackProfile);
+    const stacks = snapshot.stackProfile;
+    const profile = summarize(stacks);
     const inclusive = profile.inclusive.get(picked.id);
-    const sampleRate = (weight: number) => `${number(weight)} / ${number(profile.total)} · ${number(weight / profile.total * 100)}%`;
-    stats.push([t("Self CPU samples"), inclusive == null ? t("Unavailable") : sampleRate(profile.self.get(picked.id) ?? 0)],
-      [t("Inclusive CPU samples"), inclusive == null ? t("Unavailable") : sampleRate(inclusive)]);
+    const sampleRate = (weight: number) => `${stackWeight(stacks, weight)} / ${stackWeight(stacks, profile.total)} · ${number(weight / profile.total * 100)}%`;
+    stats.push([t(stacks.origin ? "Self weight" : "Self CPU samples"), inclusive == null ? t("Unavailable") : sampleRate(profile.self.get(picked.id) ?? 0)],
+      [t(stacks.origin ? "Inclusive weight" : "Inclusive CPU samples"), inclusive == null ? t("Unavailable") : sampleRate(inclusive)]);
   }
   renderFields(metadata, picked?.kind === "method" ? [[t("Assembly"), parent?.label ?? t("Unavailable")],
     [t("Full method name"), qualifiedName(picked)], [t("Signature"), picked.signature ?? t("Unavailable")],
@@ -166,7 +179,7 @@ export function inspect(snapshot: Snapshot, graph: Projection, selected: string 
   if (snapshot.stackProfile?.incomplete && visibleMetrics.includes("cpu")) messages.push(t("Partial stack coverage"));
   if (snapshot.gaps > 0) messages.push(isRussian() ? `Пропущено интервалов за сеанс: ${number(snapshot.gaps)}.`
     : `${snapshot.gaps} interval gap${snapshot.gaps === 1 ? "" : "s"} in this session.`);
-  coverage.textContent = messages.join(" ") || (![...measurement.values()].some(row => row.value != null) &&
+  coverage.textContent = messages.join(" ") || (!imported && ![...measurement.values()].some(row => row.value != null) &&
     snapshot.state === "live" ? t(definition.missing) : "");
 }
 
@@ -203,7 +216,8 @@ function renderRelationships(snapshot: Snapshot, selected: GraphNode | undefined
       let evidence = t(edge.evidence === "stack-adjacency" ? "Observed stack adjacency"
         : edge.evidence === "instrumented-call" ? "Instrumented caller-to-callee link" : "Unknown relationship evidence");
       const weight = edge.evidence === "stack-adjacency" ? sampled?.get(linkKey(edge.sourceId, edge.targetId)) : undefined;
-      if (weight !== undefined && selected.kind === "method") evidence += ` · ${number(weight)} ${t("sampled stacks")}`;
+      if (weight !== undefined && selected.kind === "method")
+        evidence += ` · ${stackWeight(snapshot.stackProfile!, weight, "sampled stacks")}`;
       if (from) add(outgoing, edge.targetId, evidence);
       if (to) add(incoming, edge.sourceId, evidence);
     }

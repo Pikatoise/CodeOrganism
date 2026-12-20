@@ -2,6 +2,8 @@ import type { GraphNode, Snapshot } from "./graph/layout";
 import { nodeLabel, number, t } from "./language";
 import { summarize } from "./stack-profile";
 import { exportSpeedscope } from "./speedscope";
+import { exportPprof, pprofWeights } from "./pprof";
+import { stackWeight } from "./imported-profile";
 import { download } from "./download";
 
 const open = document.querySelector<HTMLButtonElement>("#open-stacks")!;
@@ -10,6 +12,7 @@ const search = document.querySelector<HTMLInputElement>("#stack-search")!;
 const reset = document.querySelector<HTMLButtonElement>("#reset-stacks")!;
 const inspect = document.querySelector<HTMLButtonElement>("#inspect-stack-frame")!;
 const save = document.querySelector<HTMLButtonElement>("#save-speedscope")!;
+const pprof = document.querySelector<HTMLButtonElement>("#save-pprof")!;
 const graph = document.querySelector<HTMLElement>("#flame-graph")!;
 const paths = document.querySelector<HTMLOListElement>("#hot-paths")!;
 const coverage = document.querySelector<HTMLElement>("#stack-coverage")!;
@@ -28,6 +31,11 @@ export class StackExplorer {
     save.addEventListener("click", () => {
       const blob = this.snapshot && exportSpeedscope(this.snapshot);
       if (blob) download(blob, "CodeOrganism.speedscope.json");
+    });
+    pprof.addEventListener("click", async () => {
+      if (!this.snapshot) return;
+      try { download(await exportPprof(this.snapshot), "CodeOrganism.pb.gz"); }
+      catch { coverage.textContent = t("The profile could not be exported."); }
     });
     inspect.addEventListener("click", () => {
       if (!this.chosen) return;
@@ -48,6 +56,8 @@ export class StackExplorer {
     const profile = this.snapshot?.stackProfile;
     const summary = profile && summarize(profile);
     save.disabled = !summary?.total;
+    pprof.disabled = !summary?.total || !profile || !pprofWeights(profile);
+    pprof.title = pprof.disabled ? t("pprof needs positive whole samples, bytes or nanoseconds.") : "";
     this.chosen = undefined;
     inspect.disabled = true;
     reset.disabled = !this.zoom;
@@ -57,9 +67,13 @@ export class StackExplorer {
       paths.replaceChildren();
       return;
     }
+    const weighted = profile.origin && profile.origin.unit !== "none";
     coverage.textContent = [
-      `${number(summary.total)} ${t("retained stack samples")}`,
-      `${number(summary.unresolvedLeaves)} ${t("unresolved leaves")}`,
+      profile.origin && this.snapshot!.source.label,
+      profile.origin?.metric,
+      stackWeight(profile, summary.total, "retained stack samples"),
+      weighted ? `${t("Unresolved leaves")} ${stackWeight(profile, summary.unresolvedLeaves)}`
+        : stackWeight(profile, summary.unresolvedLeaves, "unresolved leaves"),
       profile.droppedSamples && `${number(profile.droppedSamples)} ${t("dropped stack samples")}`,
       profile.incomplete && t("Partial stack coverage")
     ].filter(Boolean).join(" · ");
@@ -105,7 +119,7 @@ export class StackExplorer {
       cell.dataset.frame = frame.key;
       const name = label(frame.id);
       cell.textContent = name;
-      cell.title = `${name} · ${number(frame.samples)} ${t("sampled stacks")}`;
+      cell.title = `${name} · ${stackWeight(profile, frame.samples, "sampled stacks")}`;
       cell.setAttribute("aria-label", cell.title);
       cell.style.left = `${left}%`;
       cell.style.width = `${width}%`;
@@ -134,7 +148,7 @@ export class StackExplorer {
     else if (active != null) search.focus({ preventScroll: true });
     paths.replaceChildren(...summary.paths.slice(0, 12).map(path => {
       const row = document.createElement("li");
-      row.textContent = `${number(path.samples)} · ${path.frames.map(label).join(" → ")}`;
+      row.textContent = `${stackWeight(profile, path.samples)} · ${path.frames.map(label).join(" → ")}`;
       return row;
     }));
   }

@@ -23,8 +23,14 @@ builder.WebHost.ConfigureKestrel(options =>
 });
 
 var limits = new ConnectorLimits(256 * 1024, 12_000, 36_000, 100, 10_000);
-var credential = new ConnectorAuthorization(grantExternal,
-    Environment.GetEnvironmentVariable(ConnectorAuthorization.TokenEnvironmentVariable));
+var configuredToken = Environment.GetEnvironmentVariable(ConnectorAuthorization.TokenEnvironmentVariable);
+if (containerPort is not null && grantExternal && string.IsNullOrWhiteSpace(configuredToken))
+{
+    Console.Error.WriteLine($"Set {ConnectorAuthorization.TokenEnvironmentVariable} to authorize an external connector in a container.");
+    Environment.ExitCode = 2;
+    return;
+}
+var credential = new ConnectorAuthorization(grantExternal, configuredToken);
 if (credential.GeneratedExternalToken is { } externalToken)
     Console.WriteLine($"External producer credential: {externalToken}");
 builder.Services.AddSingleton(new SessionStore(TimeProvider.System, limits));

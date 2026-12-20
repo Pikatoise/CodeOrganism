@@ -59,7 +59,8 @@ public static class SnapshotStream
                 quality = Quality.Estimated;
         }
 
-        if (!available || !double.IsFinite(total) || (metric == Metric.Calls && total > 9_007_199_254_740_991))
+        if (!available || (!complete && total == 0) || !double.IsFinite(total) ||
+            (metric == Metric.Calls && total > 9_007_199_254_740_991))
             return new(id, metric, null, Quality.Unavailable, false);
 
         return new(id, metric, total, quality, complete);

@@ -1,6 +1,5 @@
 using System.ComponentModel;
 using System.Diagnostics;
-using Microsoft.Diagnostics.NETCore.Client;
 using CodeOrganism.Protocol;
 
 namespace CodeOrganism.Connector.DotNet;
@@ -19,9 +18,8 @@ internal static class LinuxProcessCollector
         var buffer = new CpuBatchBuffer(previous.Time, collectRuntime: true, settlingDelayMs: 0);
         var anchors = new Queue<(long Time, double CpuMs)>();
         using var captureStop = CancellationTokenSource.CreateLinkedTokenSource(stop);
-        var allocationUnavailable = false;
         var runtime = RuntimeCounters.CaptureAsync(target.Id, buffer.Add, buffer.MarkRuntimeLoss, captureStop.Token, buffer.Add);
-        var allocations = CaptureAllocations();
+        var allocations = ObservationPublisher.CollectAllocationsAsync(target.Id, buffer, captureStop.Token);
         var exited = false;
         try
         {
@@ -42,8 +40,8 @@ internal static class LinuxProcessCollector
                 while (anchors.TryPeek(out var end) && end.Time <= current.Time - EventDeliveryDelayMs)
                 {
                     anchors.Dequeue();
-                    if (Volatile.Read(ref allocationUnavailable)) buffer.MarkAllocationLoss();
-                    if (buffer.Take(end.Time, cadence) is not { } batch) continue;
+                    if (buffer.Take(end.Time, cadence, runtimeUnavailable: runtime.IsCompleted,
+                        allocationUnavailable: allocations.IsCompleted) is not { } batch) continue;
                     var delta = end.CpuMs - previous.CpuMs;
                     previous = end;
                     await publish(batch with
@@ -68,19 +66,5 @@ internal static class LinuxProcessCollector
 
         (long Time, double CpuMs) Read() =>
             (DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), target.TotalProcessorTime.TotalMilliseconds);
-
-        async Task CaptureAllocations()
-        {
-            try
-            {
-                await AllocationCollector.CaptureAsync(target.Id, buffer.Add, buffer.MarkAllocationLoss, captureStop.Token);
-                if (!captureStop.IsCancellationRequested) Volatile.Write(ref allocationUnavailable, true);
-            }
-            catch (OperationCanceledException) when (captureStop.IsCancellationRequested) { }
-            catch (Exception error) when (error is DiagnosticsClientException or IOException or UnauthorizedAccessException or FormatException)
-            {
-                Volatile.Write(ref allocationUnavailable, true);
-            }
-        }
     }
 }

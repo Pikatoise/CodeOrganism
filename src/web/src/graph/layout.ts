@@ -1,3 +1,5 @@
+import type { ProfileOrigin } from "../imported-profile";
+
 export type GraphNode = {
   id: string; kind: "module" | "method" | "unresolved" | "library"; label: string;
   parentId?: string | null; library?: string | null; typeName?: string | null; signature?: string | null;
@@ -9,7 +11,7 @@ export type WindowReading = { reading: Measurement; startMs: number; endMs: numb
 export type RuntimeReading = { counter: string; timestampMs: number; value: number; intervalMs?: number | null };
 export type RuntimeEvent = { kind: "gc-started" | "gc-finished" | "gc-pause" | "monitor-wait";
   timestampMs: number; durationMs?: number | null };
-export type StackProfile = { frameIds: (string | null)[]; stacks: { frames: number[]; samples: number }[];
+export type StackProfile = { frameIds: (string | null)[]; stacks: { frames: number[]; samples: number }[]; origin?: ProfileOrigin;
   droppedSamples: number; incomplete: boolean };
 export type Snapshot = {
   sessionId: string; version: number; state: "connecting" | "live" | "ended" | "failed";

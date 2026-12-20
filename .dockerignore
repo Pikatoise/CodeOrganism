@@ -2,6 +2,8 @@
 !Dockerfile
 !LICENSE
 !THIRD-PARTY-NOTICES.md
+!licenses/
+!licenses/protobuf-es.txt
 !src/
 !src/CodeOrganism.CallProbes/
 !src/CodeOrganism.CallProbes/*.cs

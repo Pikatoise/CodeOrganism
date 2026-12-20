@@ -7,6 +7,91 @@ namespace CodeOrganism.Windows.Tests;
 public class CpuBatchBufferTests
 {
     [Fact]
+    public void FastCpuDeliveryDoesNotCloseTheWindowBeforeEventPipeArrives()
+    {
+        var buffer = new CpuBatchBuffer(0, collectRuntime: true);
+        buffer.Add(new CpuSample(2_850, null, 1));
+        var first = buffer.Take(3_000, 200)!;
+        buffer.Add(new RuntimeCounterReading(RuntimeCounter.HeapBytes, 2_000, 65_536));
+        buffer.Add(new AllocationSample(2_030, null, 100));
+        var next = buffer.Take(4_600, 200)!;
+
+        Assert.Equal(first.EndMs, next.StartMs);
+        Assert.Equal(65_536, Assert.Single(next.Runtime!.Readings).Value);
+        Assert.False(next.Runtime.Incomplete);
+        Assert.Equal(100, Assert.Single(next.Measurements, x => x.Metric == Metric.Allocation).Value);
+        Assert.False(next.AllocationProfile!.Incomplete);
+    }
+
+    [Fact]
+    public void EventPipeFailuresStayVisibleWhileTransientLossClearsAndCpuContinues()
+    {
+        var buffer = new CpuBatchBuffer(0, collectRuntime: true, settlingDelayMs: 0);
+        buffer.MarkRuntimeLoss();
+        buffer.MarkAllocationLoss();
+        var interrupted = buffer.Take(200, 200)!;
+        Assert.True(interrupted.Runtime!.Incomplete);
+        Assert.True(interrupted.AllocationProfile!.Incomplete);
+        var recovered = buffer.Take(400, 200)!;
+        Assert.False(recovered.Runtime!.Incomplete);
+        Assert.False(recovered.AllocationProfile!.Incomplete);
+
+        for (var time = 600; time <= 1_000; time += 200)
+        {
+            buffer.Add(new CpuSample(time - 100, null, 1));
+            var batch = buffer.Take(time, 200, runtimeUnavailable: true, allocationUnavailable: time >= 800)!;
+            Assert.True(batch.Runtime!.Incomplete);
+            Assert.Equal(time >= 800, batch.AllocationProfile!.Incomplete);
+            Assert.Equal(time >= 800, batch.Loss.Any(x => x.Kind == LossKind.SourceEvents && x.Metric == Metric.Allocation));
+            Assert.True(Assert.Single(batch.Measurements).Complete);
+        }
+    }
+
+    [Fact]
+    public void LiveEtwLossIsReportedOncePerIncreaseAndOnlyAffectsCpuCoverage()
+    {
+        var buffer = new CpuBatchBuffer(0, settlingDelayMs: 0);
+        var method = new CpuMethod(1, 2, "Busy", "Fixture", "()");
+        for (var window = 0; window < 3; window++)
+        {
+            var time = window * 200 + 100;
+            buffer.Add(new CpuSample(time, method, 1));
+            buffer.Add(new CpuStack(time, [method]));
+            buffer.Add(new AllocationSample(time, null, 100));
+            buffer.ObserveCpuEventsLost(window == 2 ? 8 : 5);
+            var batch = buffer.Take(time + 100, 200)!;
+
+            var expected = window switch { 0 => 5, 1 => 0, _ => 3 };
+            Assert.Equal(expected, batch.Loss.Where(loss => loss.Kind == LossKind.SourceEvents && loss.Metric == Metric.Cpu)
+                .Sum(loss => loss.Count));
+            Assert.Equal(expected == 0, batch.Measurements.Single(x => x.Metric == Metric.Cpu).Complete);
+            Assert.Equal(expected > 0, batch.StackProfile!.Incomplete);
+            Assert.True(batch.Measurements.Single(x => x.Metric == Metric.Allocation).Complete);
+        }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void TruncatedMetadataRemainsVisibleAfterTheFirstAffectedWindow(bool modules)
+    {
+        var index = new ManagedCodeIndex();
+        var method = new CpuMethod(1, 2, "Busy", "Fixture", "()");
+        if (modules)
+            for (var i = 1; i <= 2_001; i++) index.AddModule(i, "Fixture.dll");
+        else
+            for (ulong i = 1; i <= 32_769; i++) index.AddMethod(i, 1, method);
+        var buffer = new CpuBatchBuffer(0, index, settlingDelayMs: 0);
+        for (var time = 100; time < 400; time += 200)
+        {
+            buffer.Add(new CpuStack(time, [method]));
+            var batch = buffer.Take(time + 100, 200)!;
+            Assert.Contains(batch.Loss, loss => loss.Kind == LossKind.TopologyLimit);
+            Assert.True(batch.StackProfile!.Incomplete);
+        }
+    }
+
+    [Fact]
     public void AttributesOnlyExecutingMethodAndDoesNotBridgeUnknownFrames()
     {
         var buffer = new CpuBatchBuffer(10_000);

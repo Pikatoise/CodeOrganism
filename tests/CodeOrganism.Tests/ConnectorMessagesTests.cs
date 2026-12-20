@@ -6,6 +6,20 @@ namespace CodeOrganism.Tests;
 public class ConnectorMessagesTests
 {
     [Fact]
+    public void RejectsLegacyRequestsThatEnableCallProfilingWithoutAScope()
+    {
+        var target = JsonSerializer.Deserialize<AttachTarget>(
+            """{"pid":42,"profileCalls":true}""", ConnectorMessages.Json)!;
+
+        Assert.False(target.HasValidCallScope);
+        Assert.True((target with { ProfileCalls = false }).HasValidCallScope);
+        var scoped = target with { CallScope = new("Application.dll") };
+        Assert.True(scoped.HasValidCallScope);
+        Assert.False((scoped with { CpuOnly = true }).HasValidCallScope);
+        Assert.False((scoped with { ProfileCalls = false }).HasValidCallScope);
+    }
+
+    [Fact]
     public void ChecksRuntimeEventWindowAndDuration()
     {
         var window = new ConnectorBatch(1, 200, 400, [], [], [], [], new([], false,

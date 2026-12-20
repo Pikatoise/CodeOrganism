@@ -25,6 +25,20 @@ public class CpuAttachTests
     }
 
     [Fact]
+    [SupportedOSPlatform("windows")]
+    public async Task DeniedElevationLeavesTheTargetUninstrumented()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+
+        using var current = Process.GetCurrentProcess();
+        var error = await Assert.ThrowsAsync<AttachException>(() => EtwWorker.CollectAsync(current.Id,
+            current.StartTime.ToUniversalTime(), 200, (_, _) => throw new InvalidOperationException("Unexpected batch."),
+            CancellationToken.None, _ => throw new System.ComponentModel.Win32Exception(1223),
+            attachProfiler: _ => throw new InvalidOperationException("Cannot instrument a target before authorization.")));
+        Assert.Equal("elevation-denied", error.Code);
+    }
+
+    [Fact]
     public void RejectsAReusedProcessIdentityBeforeOpeningEtw()
     {
         if (!OperatingSystem.IsWindows() || !Environment.Is64BitProcess)

@@ -4,6 +4,21 @@ using System.Text.Json;
 using CodeOrganism.Connector.DotNet;
 using CodeOrganism.Protocol;
 
+if (args is ["convert-nettrace", var input, var output])
+{
+    try
+    {
+        NetTraceConverter.Convert(input, output);
+        Console.WriteLine($"Open {output} in Recording to inspect sampled thread time.");
+        return 0;
+    }
+    catch (Exception error) when (error is not OutOfMemoryException)
+    {
+        Console.Error.WriteLine($"Trace conversion failed: {error.Message}");
+        return 1;
+    }
+}
+
 if (args is ["list-targets"])
 {
     if (!OperatingSystem.IsWindows())
@@ -34,6 +49,27 @@ if (args is ["probe-scheduler", var schedulerPid, var schedulerDuration, ..] &&
         ArgumentException or PlatformNotSupportedException)
     {
         Console.Error.WriteLine($"Scheduler probe failed: {error.Message}");
+        return 1;
+    }
+}
+
+if (args is ["probe-linux-scheduler", var threadPid, var threadDuration] &&
+    int.TryParse(threadPid, out var threadTarget) && threadTarget > 0 &&
+    int.TryParse(threadDuration, out var threadSeconds) && threadSeconds is >= 1 and <= 30)
+{
+    try
+    {
+        using var target = Process.GetProcessById(threadTarget);
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(threadSeconds + 8));
+        Console.CancelKeyPress += (_, e) => { e.Cancel = true; stop.Cancel(); };
+        var report = await LinuxSchedulerProbe.CaptureAsync(target, threadSeconds, stop.Token);
+        Console.WriteLine(JsonSerializer.Serialize(report, JsonSerializerOptions.Web));
+        return 0;
+    }
+    catch (Exception error) when (error is UnauthorizedAccessException or IOException or Win32Exception or
+        InvalidOperationException or ArgumentException or PlatformNotSupportedException or OperationCanceledException)
+    {
+        Console.Error.WriteLine($"Linux scheduler probe failed: {error.Message}");
         return 1;
     }
 }
@@ -138,10 +174,12 @@ if (args is not ["probe-cpu", var pidText, var secondsText] ||
     !int.TryParse(secondsText, out var seconds) || seconds is < 1 or > 30)
 {
     Console.Error.WriteLine("Usage: CodeOrganism.Connector.DotNet probe-cpu <pid> <seconds from 1 to 30>");
+    Console.Error.WriteLine("   or: CodeOrganism.Connector.DotNet convert-nettrace <input.nettrace> <output.speedscope.json>");
     Console.Error.WriteLine("   or: CodeOrganism.Connector.DotNet publish-cpu <pid> <loopback-origin> <seconds from 3 to 120>");
     Console.Error.WriteLine("   or: CodeOrganism.Connector.DotNet publish-linux <pid> <loopback-origin> <seconds from 3 to 120>");
     Console.Error.WriteLine("   or: CodeOrganism.Connector.DotNet probe-scheduler <pid> <seconds from 1 to 30> [--methods]");
     Console.Error.WriteLine("   or: CodeOrganism.Connector.DotNet probe-linux-methods <pid> <seconds from 1 to 30>");
+    Console.Error.WriteLine("   or: CodeOrganism.Connector.DotNet probe-linux-scheduler <pid> <seconds from 1 to 30>");
     Console.Error.WriteLine("   or: CodeOrganism.Connector.DotNet publish-linux-methods <pid> <loopback-origin> <seconds from 1 to 30>");
     return 2;
 }

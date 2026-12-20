@@ -23,6 +23,7 @@ COPY --from=build /out/host ./
 COPY --from=build /out/connector ./connector
 COPY --from=web /src/web/dist ./wwwroot
 COPY LICENSE THIRD-PARTY-NOTICES.md ./
+COPY licenses/protobuf-es.txt ./licenses/
 ENV CODEORGANISM_CONTAINER_PORT=4100
 EXPOSE 4100
 USER $APP_UID

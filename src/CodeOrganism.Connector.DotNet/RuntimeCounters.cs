@@ -90,8 +90,8 @@ internal static class RuntimeCounters
                 catch (OperationCanceledException) when (timeout.IsCancellationRequested) { }
             }
         }
-        catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
-        catch (Exception error) when (error is DiagnosticsClientException or IOException or ObjectDisposedException or FormatException)
+        catch (Exception error) when (error is DiagnosticsClientException or IOException or InvalidDataException or
+            UnauthorizedAccessException or TimeoutException or ObjectDisposedException or FormatException or OperationCanceledException)
         {
             if (!stop.IsCancellationRequested) markLoss();
         }

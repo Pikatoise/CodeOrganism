@@ -228,6 +228,10 @@ button:disabled { color: var(--disabled); opacity: .65; cursor: default; }
   border: 1px solid var(--border); border-radius: 14px; background: var(--panel); color: var(--text); }
 #recording-dialog { inline-size: min(480px, calc(100% - 28px)); }
 #recording-dialog input[type="file"] { max-inline-size: 100%; }
+#profile-picker:not([hidden]) { display: grid; gap: 8px; margin-block-start: 14px; }
+#profile-index { min-width: 0; inline-size: 100%; }
+#profile-picker button { justify-self: start; }
+#stack-coverage, #hot-paths { overflow-wrap: anywhere; }
 :is(#stack-explorer, #recording-dialog, #diff-dialog)::backdrop { background: var(--overlay); }
 .diff-controls { display: grid; grid-template-columns: minmax(7rem, 1fr) minmax(0, 2fr); gap: 6px; align-items: center; font-size: 12px; }
 .diff-controls :is(input, select) { min-inline-size: 0; max-inline-size: 100%; }

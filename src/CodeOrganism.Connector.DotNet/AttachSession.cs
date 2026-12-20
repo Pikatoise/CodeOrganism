@@ -80,7 +80,7 @@ public static class AttachSession
         {
             var line = await Console.In.ReadLineAsync();
             var request = line is null ? null : JsonSerializer.Deserialize<LocalAttachRequest>(line, ConnectorMessages.Json);
-            if (request is null || request.Target is { ProfileCalls: true, CpuOnly: true } || !request.Target.HasValidCallScope)
+            if (request is null || !request.Target.HasValidCallScope)
                 return 2;
 
             _ = StopOnInputAsync(stop);
@@ -88,21 +88,16 @@ public static class AttachSession
             using var client = new ConnectorClient(new Uri(request.Origin), request.ProducerToken);
             WriteStatus(new("connecting", Pid: target.Id));
             var started = target.StartTime.ToUniversalTime();
-            var profiling = request.Target.ProfileCalls
-                ? await ProfilerCallCollector.AttachAsync(target, started, request.Target.CallScope, stop.Token)
-                : (Collector: null, Reason: null);
-            await using var profiler = profiling.Collector;
-            if (profiling.Reason is { } callsReason)
-                WriteStatus(new("connecting", Pid: target.Id, CallsReason: callsReason));
+            ProfilerCallCollector? profiler = null;
             using var coverageStop = CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
-            var coverage = profiler is not null && request.Target.CallScope is not null
-                ? profiler.ReportCoverageAsync(target.Id, coverageStop.Token) : Task.CompletedTask;
+            var coverage = Task.CompletedTask;
             try
             {
                 var result = await ObservationPublisher.RunAsync(client, target.Id, started, stop.Token,
                     (cadence, publish, active) => EtwWorker.CollectAsync(target.Id, started, cadence, publish, active,
-                        profilerNonce: profiler?.Nonce, includeAllocations: !request.Target.CpuOnly),
-                    includeAllocations: !request.Target.CpuOnly, callMeasurementMethod: profiler is null ? null : ProfilerCallCollector.MeasurementMethod);
+                        attachProfiler: request.Target.ProfileCalls ? AttachProfilerAsync : null, includeAllocations: !request.Target.CpuOnly),
+                    includeAllocations: !request.Target.CpuOnly,
+                    getCallMeasurementMethod: () => profiler is null ? null : ProfilerCallCollector.MeasurementMethod);
                 status = result.TargetExited
                     ? new("exited", "The selected process exited.", target.Id)
                     : new("detached", "Collection stopped. The target was left running.", target.Id);
@@ -110,7 +105,19 @@ public static class AttachSession
             finally
             {
                 coverageStop.Cancel();
-                await coverage;
+                try { await coverage; }
+                finally { if (profiler is not null) await profiler.DisposeAsync(); }
+            }
+
+            async Task<Guid?> AttachProfilerAsync(CancellationToken active)
+            {
+                var profiling = await ProfilerCallCollector.AttachAsync(target, started, request.Target.CallScope, active);
+                profiler = profiling.Collector;
+                if (profiling.Reason is { } callsReason)
+                    WriteStatus(new("connecting", Pid: target.Id, CallsReason: callsReason));
+                if (profiler is not null)
+                    coverage = profiler.ReportCoverageAsync(target.Id, coverageStop.Token);
+                return profiler?.Nonce;
             }
         }
         catch (AttachException error)

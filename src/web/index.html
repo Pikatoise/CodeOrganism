@@ -269,6 +269,7 @@
         <button id="reset-stacks" type="button">Reset zoom</button>
         <button id="inspect-stack-frame" type="button" disabled>Inspect frame</button>
         <button id="save-speedscope" type="button" disabled>Export speedscope</button>
+        <button id="save-pprof" type="button" disabled>Export pprof</button>
       </div>
       <h3 id="flame-title">Flame graph</h3>
       <div id="flame-graph" aria-labelledby="flame-title" role="group"></div>
@@ -319,7 +320,13 @@
         <button id="stop-recording" type="button" disabled>Stop and save</button>
       </div>
       <label for="open-session">Open recording</label>
-      <input id="open-session" type="file" accept=".cosession,.json" />
+      <input id="open-session" type="file" accept=".cosession,.json,.pprof,.pb,.gz,.prof" aria-describedby="profile-help" />
+      <p id="profile-help">Local files up to 8 MiB · .cosession, speedscope JSON or pprof</p>
+      <div id="profile-picker" hidden>
+        <label for="profile-index">Profile or sample type</label>
+        <select id="profile-index"></select>
+        <button id="open-profile" type="button">Open profile</button>
+      </div>
       <p id="recording-status" role="status"></p>
     </dialog>
     <script type="module" src="/src/main.ts"></script>
