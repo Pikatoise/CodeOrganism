@@ -12,7 +12,7 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-64748B?style=flat-square" alt="Лицензия MIT"></a>
 </p>
 
-<p align="center"><a href="#быстрый-старт">Быстрый старт</a> · <a href="#скриншоты">Скриншоты</a> · <a href="#документация">Документация</a></p>
+<p align="center"><a href="https://pikatoise.github.io/CodeOrganism/ru/">Сайт</a> · <a href="#быстрый-старт">Быстрый старт</a> · <a href="#скриншоты">Скриншоты</a> · <a href="#документация">Документация</a></p>
 
 [![Методы Roslyn и связи из стеков вызовов на карте .NET в режиме Combined](docs/assets/runtime-map.png)](docs/assets/runtime-map.png)
 
