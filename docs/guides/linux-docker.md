@@ -56,7 +56,7 @@ printf '%s\n' "$producer_token" |
 
 When you finish the investigation, run `docker stop codeorganism` and `unset producer_token`.
 
-Run `node tests/linux/smoke.mjs` after building the image and sample. It checks busy and waiting CPU workloads, byte-array allocation types, GC suspension events, detach, local origin validation and non-root operation. The test takes an optional image name and path to the built sample directory.
+Run `node tests/linux/smoke.mjs` with Node.js 24.4 or later after building the image and sample. It checks busy and waiting CPU workloads, byte-array allocation types, GC suspension events, detach, local origin validation and non-root operation. The test takes an optional local image tag and path to the built sample directory. It pins the local image ID and mounts a temporary copy of the sample DLL and its two runtime JSON files read-only.
 
 The Docker smoke test ran on x86-64 with Docker Desktop's Linux engine and .NET 10.0.15. Both images distinguished the busy workload from the waiting workload, observed `System.Byte[]` allocations, kept collecting CPU with diagnostics disabled and left targets alive after detach.
 

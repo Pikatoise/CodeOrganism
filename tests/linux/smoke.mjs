@@ -2,14 +2,15 @@ import assert from "node:assert/strict";
 import { execFile, execFileSync, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { once } from "node:events";
-import { realpathSync } from "node:fs";
+import { chmodSync, copyFileSync, mkdtempDisposableSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
 
 const requested = process.argv[2] ?? "codeorganism:local";
-const workload = realpathSync(process.argv[3] ?? "samples/Workload.Console/bin/Release/net10.0");
-assert(!/[,\r\n"]/.test(workload), "Invalid Docker mount path.");
+const workload = process.argv[3] ?? "samples/Workload.Console/bin/Release/net10.0";
 const port = Number(process.env.CODEORGANISM_TEST_CONTAINER_PORT ?? 4100);
 assert(Number.isInteger(port) && port >= 1024 && port <= 65535);
 const token = randomBytes(32).toString("hex");
@@ -25,13 +26,22 @@ const tags = docker(["image", "ls", "--no-trunc", "--format", "{{.Repository}}:{
 const image = tags.split(/\r?\n/).map(row => row.split(" ")).find(([tag]) =>
   tag === requested || tag === requested + ":latest")?.[1];
 assert(image && /^sha256:[a-f0-9]{64}$/.test(image), "Build the requested Docker image first.");
-const container = docker(["run", "--rm", "--init", "-d", "--cap-drop=ALL", ...(perf ? ["--cap-add=PERFMON"] : []),
-  "--security-opt=no-new-privileges",
-  "-p", `127.0.0.1:${port}:${port}`, "-e", `CODEORGANISM_CONTAINER_PORT=${port}`,
-  "-e", "CODEORGANISM_PRODUCER_TOKEN", "--mount", `type=bind,source=${workload},target=/workload,readonly`, "--", image],
-{ ...process.env, CODEORGANISM_PRODUCER_TOKEN: token });
-
+// Never mount a caller-supplied directory. Share only the three files required by the sample.
+const fixture = mkdtempDisposableSync(join(tmpdir(), "codeorganism-"));
+let container;
 try {
+  assert(!/[,\r\n"]/.test(fixture.path), "Invalid temporary mount path.");
+  for (const suffix of ["dll", "deps.json", "runtimeconfig.json"]) {
+    const file = "Workload.Console." + suffix;
+    copyFileSync(join(workload, file), join(fixture.path, file));
+  }
+  chmodSync(fixture.path, 0o755);
+  container = docker(["run", "--rm", "--init", "-d", "--cap-drop=ALL", ...(perf ? ["--cap-add=PERFMON"] : []),
+    "--security-opt=no-new-privileges",
+    "-p", `127.0.0.1:${port}:${port}`, "-e", `CODEORGANISM_CONTAINER_PORT=${port}`,
+    "-e", "CODEORGANISM_PRODUCER_TOKEN", "--mount", `type=bind,source=${fixture.path},target=/workload,readonly`, "--", image],
+  { ...process.env, CODEORGANISM_PRODUCER_TOKEN: token });
+  assert.match(container, /^[a-f0-9]{64}$/);
   for (let attempt = 0; ; attempt++) {
     const ready = await fetch(origin + "/health", { signal: AbortSignal.timeout(1000) }).then(r => r.ok, () => false);
     if (ready) break;
@@ -39,7 +49,6 @@ try {
     await delay(200);
   }
   assert.match(await (await fetch(origin)).text(), /CodeOrganism/);
-  assert.match(container, /^[a-f0-9]{64}$/);
   const rejected = await fetch(origin + "/health", { headers: { Origin: "https://example.invalid" } });
   assert.equal(rejected.status, 403);
   assert.notEqual(docker([...dockerExec, container, "sh", "-c", 'test -z "$CODEORGANISM_PRODUCER_TOKEN" && id -u']), "0");
@@ -77,7 +86,8 @@ try {
     }));
   }
 } finally {
-  docker(["stop", "--time", "3", container]);
+  try { if (container) docker(["stop", "--time", "3", container]); }
+  finally { fixture.remove(); }
 }
 
 async function capture(args, flags = [], mode = "publish-linux") {
