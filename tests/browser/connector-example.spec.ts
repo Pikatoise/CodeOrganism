@@ -1,7 +1,8 @@
 import { expect } from "@playwright/test";
 import { type ChildProcess } from "node:child_process";
 import { once } from "node:events";
-import { paths, test } from "./host-fixture";
+import { readFile } from "node:fs/promises";
+import { lineValue, paths, test } from "./host-fixture";
 
 test("stand-alone publisher exposes calls and reports contract conflicts", async ({ host, page, request }) => {
   test.skip(process.platform !== "win32", "Requires Windows PowerShell for the standalone example.");
@@ -46,3 +47,51 @@ async function exitReport(process: ChildProcess) {
   const [code] = await once(process, "close");
   return { code, output, error };
 }
+
+test("C# SDK example discovers v1 and publishes a single supported metric", async ({ host, page, request }) => {
+  const descriptor = await request.get(host.url + "/api/connector/versions");
+  expect(descriptor.ok()).toBe(true);
+  expect(await descriptor.json()).toMatchObject({
+    versions: [1], metrics: expect.arrayContaining([{ metric: "cpu", unit: "ms", qualities: ["estimated", "exact"] }])
+  });
+  await page.goto(host.url);
+  const program = "samples/Connector.DotNet.Example/bin/Release/net10.0/Connector.DotNet.Example.dll";
+  const failed = await exitReport(host.start(program, { CODEORGANISM_PRODUCER_TOKEN: "invalid-token" }, [host.url]));
+  expect(failed).toMatchObject({ code: 1, error: expect.stringContaining("invalid-credential") });
+  const accepted = await exitReport(host.start(program, { CODEORGANISM_PRODUCER_TOKEN: host.credential }, [host.url]));
+  expect(accepted).toMatchObject({ code: 0, output: expect.stringContaining("Published one synthetic CPU reading") });
+  await expect(page.getByRole("button", { name: "Allocations", exact: true })).toBeDisabled();
+  await expect(page.locator("#cpu-ranking")).toContainText("250 ms/s");
+});
+
+test("Node connector starts and attaches to a loopback target and retains stable sampled stacks", async ({ host, page }, testInfo) => {
+  await page.goto(host.url);
+  const tool = "samples/Connector.Node/profile.mjs";
+  const workload = "samples/Connector.Node/workload.mjs";
+  const env = { CODEORGANISM_PRODUCER_TOKEN: host.credential };
+  const published = async (args: string[]) => {
+    const result = await exitReport(host.start(process.execPath, env, [tool, host.url, "1", ...args]));
+    expect(result.code, result.error).toBe(0);
+    expect(JSON.parse(result.output).captured).toBeGreaterThan(10);
+    await testInfo.attach(args[0] === "--attach" ? "v8-attach-capture" : "v8-launch-capture", {
+      body: result.output, contentType: "application/json"
+    });
+    await page.reload();
+    await page.getByLabel("Ranking view").selectOption("current-methods");
+    const download = page.waitForEvent("download");
+    await page.getByRole("button", { name: "Save snapshot" }).click();
+    return JSON.parse(await readFile((await (await download).path())!, "utf8")).snapshot;
+  };
+  const first = await published(["--", workload]);
+  expect(first.stackProfile.stacks.length).toBeGreaterThan(0);
+  const method = first.nodes.find((row: any) => row.label === "HotNodeWork");
+  expect(method).toBeDefined();
+  const target = host.start(process.execPath, {}, ["--inspect=127.0.0.1:0", workload]);
+  const inspector = JSON.parse(await lineValue(target, line => line.includes('"inspector"') ? line : undefined)).inspector;
+  const websocket = new URL(inspector);
+  const later = await published(["--attach", `http://127.0.0.1:${websocket.port}`]);
+  expect(later.sessionId).not.toBe(first.sessionId);
+  expect(later.nodes).toContainEqual(method);
+  expect(later.capabilities).toHaveLength(1);
+  expect(target.exitCode).toBeNull();
+});

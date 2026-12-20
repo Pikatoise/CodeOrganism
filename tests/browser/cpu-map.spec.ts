@@ -74,7 +74,7 @@ for (const width of [1440, 640]) {
     await expect(page.locator("#selection-values")).toContainText("800 ms/s");
     await expect(page.locator("#coverage")).not.toContainText("Measurement loss");
     await page.getByRole("button", { name: "Zoom in" }).click();
-    await page.locator("canvas").press("ArrowRight");
+    await page.locator("#runtime-map").press("ArrowRight");
     await page.getByRole("button", { name: "Reset view" }).click();
     await page.getByRole("button", { name: "Resume" }).click();
     await expect(page.locator("#cpu-ranking").getByRole("button").first()).toContainText("BuildOrder");
@@ -98,7 +98,7 @@ for (const width of [1440, 640]) {
     await expect(page.getByRole("heading", { name: "Top methods" })).toBeVisible();
     await expect(page.locator('#cpu-ranking button[data-node="other"]')).toContainText("900 ms/s");
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-    expect(await page.locator("canvas").evaluate(canvas => {
+    expect(await page.locator("#runtime-map").evaluate(canvas => {
       const ctx = (canvas as HTMLCanvasElement).getContext("2d")!;
       return ctx.getImageData(0, 0, ctx.canvas.width, ctx.canvas.height).data.some(value => value !== 0);
     })).toBe(true);

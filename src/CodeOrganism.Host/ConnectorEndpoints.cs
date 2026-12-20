@@ -10,6 +10,8 @@ internal sealed class ConnectorEndpoints(SessionStore store, ConnectorLimits lim
 
     public void Map(WebApplication app)
     {
+        app.MapGet("/api/connector/versions", () => Results.Json(new ConnectorDescriptor(
+            [ConnectorMessages.Version], ConnectorMessages.DescribeMetrics(), limits), ConnectorMessages.Json));
         var api = app.MapGroup("/api/connector/v1/sessions");
         api.MapPost("", (Delegate)((HttpContext context) => Receive<Registration>(context, store.Register)));
         api.MapPost("/{id}/batches", (HttpContext context, string id) =>

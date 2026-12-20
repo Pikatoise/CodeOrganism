@@ -1,5 +1,7 @@
 # Third-Party Notices
 
+The browser bundle uses [@bufbuild/protobuf 2.17.0](https://github.com/bufbuild/protobuf-es/tree/v2.17.0) for pprof wire encoding. The [Apache 2.0 and BSD 3-Clause notices](licenses/protobuf-es.txt) accompany the Windows and Docker distributions.
+
 The Windows x64 distribution includes the following .NET Foundation components under the MIT license below.
 
 - [TraceEvent and FastSerialization](https://github.com/microsoft/perfview/blob/main/LICENSE.TXT), distributed in `Microsoft.Diagnostics.Tracing.TraceEvent`.
@@ -8,7 +10,7 @@ The Windows x64 distribution includes the following .NET Foundation components u
 
 `connector/amd64/KernelTraceControl.dll` is a Microsoft Windows Performance Toolkit component. The Windows SDK terms govern redistribution of that binary. [Microsoft Windows SDK license](https://github.com/microsoft/win32metadata/blob/main/licenses/sdk_license.txt)
 
-The bundle uses a separately installed ASP.NET Core 10 Runtime.
+The self-contained bundle includes the .NET and ASP.NET Core runtimes. Their licenses and notices ship in the `licenses` directory. A framework-dependent publish uses a separately installed ASP.NET Core runtime.
 
 ## MIT License
 

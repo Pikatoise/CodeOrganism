@@ -235,7 +235,8 @@ async function run(acceleration, width, trial, preset) {
     const y = box.y + box.height / 2;
     const environment = await page.evaluate(() => ({
       dpr: devicePixelRatio, viewport: [innerWidth, innerHeight],
-      canvas: [document.querySelector("canvas").clientWidth, document.querySelector("canvas").clientHeight],
+      canvas: [document.querySelector("#runtime-map").clientWidth, document.querySelector("#runtime-map").clientHeight],
+      backing: [document.querySelector("#runtime-map").width, document.querySelector("#runtime-map").height],
       foreground: document.visibilityState === "visible" && document.hasFocus()
     }));
     if (!environment.foreground) throw new Error("The profile requires a focused, visible tab.");
@@ -269,6 +270,7 @@ async function run(acceleration, width, trial, preset) {
         const data = await page.evaluate(phase => window.endProfile(phase), phase);
         const elapsed = (performance.now() - now) / 1000;
         const end = await root.send("SystemInfo.getProcessInfo");
+        const { usedSize: jsHeapBytes } = await cdp.send("Runtime.getHeapUsage");
         const cpu = {};
         for (const process of end.processInfo) {
           const old = start.processInfo.find(previous => previous.id === process.id);
@@ -280,7 +282,7 @@ async function run(acceleration, width, trial, preset) {
           missed: data.frames.reduce((sum, ms) => sum + Math.max(0, Math.round(ms / interval) - 1), 0),
           longTasks: data.longTasks.length, longestTask: Math.max(0, ...data.longTasks),
           canvasDraws: data.canvasDraws, drawnLabels: data.drawnLabels,
-          cpu, inputs: data.input.length, inputP95: percentile(data.input.map(input => input.ms), .95)
+          cpu, jsHeapBytes, inputs: data.input.length, inputP95: percentile(data.input.map(input => input.ms), .95)
         });
       } finally {
         clearInterval(updates);

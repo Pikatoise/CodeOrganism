@@ -6,7 +6,7 @@ using Microsoft.Diagnostics.Tracing.Parsers;
 
 namespace CodeOrganism.Connector.DotNet;
 
-public sealed record AllocationSample(long TimestampMs, ulong? Address, long Bytes);
+public sealed record AllocationSample(long TimestampMs, ulong? Address, long Bytes, string? TypeName = null);
 
 public static class AllocationCollector
 {
@@ -24,9 +24,9 @@ public static class AllocationCollector
             using var session = await client.StartEventPipeSessionAsync(providers, false, 16, stop);
             // TraceLog exposes EventPipe stack instruction addresses. ETW provides the shared managed-code identities.
             using var source = TraceLog.CreateFromEventPipeSession(session);
+            var lastLoss = 0;
             if (checkpoint is not null)
                 source.AllEvents += entry => CallCollector.Read(entry, checkpoint);
-            var lastLoss = 0;
             source.Clr.GCAllocationTick += entry =>
             {
                 if (stop.IsCancellationRequested || entry.AllocationAmount64 <= 0)
@@ -34,12 +34,9 @@ public static class AllocationCollector
 
                 var leaf = entry.CallStack()?.CodeAddress;
                 publish(new(new DateTimeOffset(entry.TimeStamp).ToUnixTimeMilliseconds(),
-                    leaf is null ? null : (ulong)leaf.Address, entry.AllocationAmount64));
-                if (source.EventsLost > lastLoss)
-                {
-                    lastLoss = source.EventsLost;
-                    markLoss();
-                }
+                    leaf is null ? null : (ulong)leaf.Address, entry.AllocationAmount64,
+                    entry.TypeName is { Length: > 0 and <= 256 } name ? name : null));
+                DetectLoss();
             };
 
             var reader = Task.Factory.StartNew(source.Process, CancellationToken.None,
@@ -63,9 +60,21 @@ public static class AllocationCollector
             }
             catch (Exception error) when (error is DiagnosticsClientException or IOException or FormatException or OperationCanceledException) { }
             finally { session.Dispose(); }
-            try { await reader; }
+            try { await reader.WaitAsync(TimeSpan.FromSeconds(2)); }
+            catch (TimeoutException)
+            {
+                if (!stop.IsCancellationRequested) markLoss();
+                return;
+            }
             catch (Exception error) when (error is IOException or ObjectDisposedException or FormatException) { }
             if (!stop.IsCancellationRequested) markLoss();
+
+            void DetectLoss()
+            {
+                if (source.EventsLost <= lastLoss) return;
+                lastLoss = source.EventsLost;
+                markLoss();
+            }
         }
     }
 }

@@ -19,7 +19,8 @@ internal static class EtwWorker
 
     public static async Task<CpuCaptureResult> CollectAsync(int pid, DateTime startedUtc, int cadence,
         Func<ConnectorBatch, CancellationToken, Task> publish, CancellationToken stop,
-        Func<ProcessStartInfo, Process?>? startWorker = null, Guid? profilerNonce = null)
+        Func<ProcessStartInfo, Process?>? startWorker = null,
+        Func<CancellationToken, Task<Guid?>>? attachProfiler = null, bool includeAllocations = true)
     {
         var name = "CodeOrganism-" + Guid.NewGuid().ToString("N");
         var nonce = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
@@ -66,7 +67,11 @@ internal static class EtwWorker
                 var proof = await reader.ReadLineAsync(handshake.Token);
                 if (proof != nonce)
                     throw new AttachException("worker-failed", "The CPU collector did not authenticate.");
-                var start = profilerNonce is { } session ? $"start {session:N}" : "start";
+                // ReJIT modifies the target. Wait for both UAC approval and the authenticated worker.
+                handshake.Token.ThrowIfCancellationRequested();
+                Guid? profilerNonce = includeAllocations && attachProfiler is not null
+                    ? await attachProfiler(handshake.Token) : null;
+                var start = !includeAllocations ? "start cpu" : profilerNonce is { } session ? $"start {session:N}" : "start";
                 await writer.WriteLineAsync(start.AsMemory(), handshake.Token);
 
                 while (await reader.ReadLineAsync(stop) is { } line)
@@ -114,11 +119,13 @@ internal static class EtwWorker
             return 1;
 
         using var reader = new StreamReader(pipe, leaveOpen: true);
-        using var confirm = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+        // The supervisor can spend up to eight seconds attaching the native profiler after authentication.
+        using var confirm = new CancellationTokenSource(TimeSpan.FromSeconds(12));
         await WriteLineAsync(nonce, confirm.Token);
         var start = await reader.ReadLineAsync(confirm.Token);
+        var includeAllocations = start != "start cpu";
         Guid? profilerNonce = null;
-        if (start != "start")
+        if (start != "start" && includeAllocations)
         {
             if (start is null || !start.StartsWith("start ", StringComparison.Ordinal) ||
                 !Guid.TryParseExact(start.AsSpan(6), "N", out var parsed))
@@ -132,7 +139,7 @@ internal static class EtwWorker
         {
             using var verified = AttachSession.OpenTarget(new(pid, startedUtc));
             var result = await ObservationPublisher.CollectBatchesAsync(pid, startedUtc, cadence,
-                (batch, active) => WriteAsync(new(Batch: batch), active), stop.Token, includeAllocations: true,
+                (batch, active) => WriteAsync(new(Batch: batch), active), stop.Token, includeAllocations,
                 profilerNonce);
             if (!stop.IsCancellationRequested)
                 await WriteAsync(new(Result: result), stop.Token);

@@ -12,6 +12,7 @@ internal sealed class FirstPartyConnector(string? executable, string producerTok
     private readonly object gate = new();
     private LocalAttachStatus status = new("idle");
     private CancellationTokenSource? active;
+    private Task completion = Task.CompletedTask;
 
     public bool ProfilerAvailable => OperatingSystem.IsWindows() && executable is not null &&
         File.Exists(Path.Combine(Path.GetDirectoryName(executable) ?? "", "CodeOrganism.Profiler.dll"));
@@ -63,8 +64,17 @@ internal sealed class FirstPartyConnector(string? executable, string producerTok
             status = new("connecting", Pid: target.Pid);
             var run = new CancellationTokenSource();
             active = run;
-            _ = Task.Run(() => SuperviseAsync(new(target, origin, producerToken), run));
+            completion = Task.Run(() => SuperviseAsync(new(target, origin, producerToken), run));
             return true;
+        }
+    }
+
+    public Task WaitForExitAsync()
+    {
+        lock (gate)
+        {
+            Detach();
+            return completion;
         }
     }
 
@@ -102,11 +112,15 @@ internal sealed class FirstPartyConnector(string? executable, string producerTok
                     if (report is null) continue;
                     if (report.State != "connecting")
                         final = report with { Pid = request.Target.Pid };
-                    else if (report.CallsReason is not null)
+                    else if (report.CallsReason is not null || report.CallCoverage is not null)
                     {
                         lock (gate)
                         {
-                            if (status.State == "connecting") status = status with { CallsReason = report.CallsReason };
+                            if (status.State == "connecting") status = status with
+                            {
+                                CallsReason = report.CallsReason ?? status.CallsReason,
+                                CallCoverage = report.CallCoverage ?? status.CallCoverage
+                            };
                         }
                     }
                 }
@@ -213,7 +227,8 @@ internal sealed class LocalViewControl(FirstPartyConnector connector)
             {
                 HttpOnly = true, SameSite = SameSiteMode.Strict, Path = "/api/view/v1", IsEssential = true
             });
-            return Results.Json(new { csrf, status = connector.Status, profilerAvailable = connector.ProfilerAvailable }, ConnectorMessages.Json);
+            return Results.Json(new { csrf, status = connector.Status, profilerAvailable = connector.ProfilerAvailable,
+                firstPartyAvailable = OperatingSystem.IsWindows() }, ConnectorMessages.Json);
         });
 
         view.MapGet("/processes", async (HttpContext context) =>
@@ -234,6 +249,10 @@ internal sealed class LocalViewControl(FirstPartyConnector connector)
                 return Results.StatusCode(403);
             if (target.Pid <= 0)
                 return Error(400, "invalid-pid", "Enter a positive process ID.");
+            if (target is { ProfileCalls: true, CpuOnly: true })
+                return Error(400, "invalid-diagnostic-mode", "Enable allocations to profile method calls.");
+            if (!target.HasValidCallScope)
+                return Error(400, "invalid-call-scope", "Choose a DLL, a duration of 1–120 seconds and, for an overload, a module ID and method token.");
             if (!connector.Attach(target, Origin(context)))
                 return Error(409, "session-in-use", "Detach the active session before attaching another process.");
             return Results.Accepted();

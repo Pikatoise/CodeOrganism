@@ -1,5 +1,6 @@
 <Solution>
   <Folder Name="/samples/">
+    <Project Path="samples/Connector.DotNet.Example/Connector.DotNet.Example.csproj" />
     <Project Path="samples/Workload.Console/Workload.Console.csproj" />
     <Project Path="samples/Workload.Web/Workload.Web.csproj" />
   </Folder>

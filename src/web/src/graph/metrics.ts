@@ -51,6 +51,8 @@ export function displayedRate(row: Measurement | undefined, metric: MetricId, in
 export function methodLabel(value: string) {
   switch (value) {
     case "windows-etw-on-cpu-sampling": return t("Windows ETW CPU sampling");
+    case "linux-process-cpu-time": return t("Linux process CPU time");
+    case "linux-perf-user-cpu-clock": return t("Linux perf user-mode CPU sampling");
     case "dotnet-eventpipe-allocation-ticks": return t(".NET EventPipe allocation ticks");
     case "dotnet-eventpipe-entry-checkpoints": return t(".NET entry checkpoints");
     case "dotnet-coreclr-rejit-entry-checkpoints": return t(".NET CoreCLR ReJIT entry counters");

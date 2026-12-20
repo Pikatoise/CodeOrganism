@@ -31,6 +31,7 @@ async function installStream(page: Page) {
   await page.addInitScript(() => {
     const instrument = window as any;
     instrument.mapDraw = { points: [], hovered: false, neighborhood: false, selectedBranch: false, active: 0, curves: [] };
+    instrument.mapFrames = 0;
     window.EventSource = class extends EventTarget {
       onopen?: () => void;
       onerror?: () => void;
@@ -45,6 +46,7 @@ async function installStream(page: Page) {
     const clear = prototype.clearRect, arc = prototype.arc, stroke = prototype.stroke;
     prototype.clearRect = function (...args) {
       if (this.canvas.id === "runtime-map") {
+        instrument.mapFrames++;
         instrument.mapDraw = { points: [], hovered: false, neighborhood: false, selectedBranch: false, active: 0, curves: instrument.mapDraw.curves };
       }
       return clear.apply(this, args);
@@ -596,4 +598,622 @@ test("a tiny increase from zero lights the branch in every motion mode", async (
   await page.waitForTimeout(300);
   expect((await draw(page)).active).toBe(highlight);
   await expect.poll(async () => (await draw(page)).active).toBeLessThan(.04);
+});
+
+test("reduced motion paints the update and stops drawing once it has settled", async ({ page, host }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await installStream(page);
+  await page.goto(host.url);
+  await update(page, 1, { measurements: [
+    { nodeId: "alpha", metric: "cpu", value: 1, quality: "estimated", complete: true }
+  ] });
+  await expect.poll(async () => (await draw(page)).active).toBeGreaterThan(0);
+  const frames = () => page.evaluate(() => (window as any).mapFrames as number);
+  const activeFrames = await frames();
+  await page.waitForTimeout(250);
+  expect(await frames()).toBe(activeFrames);
+  await expect.poll(async () => (await draw(page)).active).toBe(0);
+  const settledFrames = await frames();
+  await page.waitForTimeout(250);
+  expect(await frames()).toBe(settledFrames);
+});
+
+test("focus follows directed links, supports pinning and restores the full map", async ({ page, host }) => {
+  await page.setViewportSize({ width: 640, height: 900 });
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await installStream(page);
+  await page.goto(host.url);
+  const extra = Array.from({ length: 233 }, (_, i) => ({
+    id: `background-${i}`, kind: "method", label: `Background${i}`, parentId: "isolated"
+  }));
+  const noise = extra.flatMap(({ id }, i) => [1, 2, 3].map(offset => ({
+    sourceId: id, targetId: extra[(i + offset) % extra.length].id, evidence: "stack-adjacency"
+  })));
+  await update(page, 1, { nodes: [...nodes, ...extra], relationships: [
+    { sourceId: "work-0", targetId: "work-11", evidence: "stack-adjacency" },
+    { sourceId: "work-0", targetId: "work-11", evidence: "instrumented-call" },
+    { sourceId: "work-11", targetId: "work-12", evidence: "instrumented-call" },
+    { sourceId: "work-12", targetId: "work-0", evidence: "stack-adjacency" },
+    ...noise
+  ] });
+  await page.getByLabel("Ranking view").selectOption("methods");
+  const rank = page.locator("#cpu-ranking");
+  await rank.getByRole("button", { name: /^HandleOrder0/ }).press("Enter");
+  const zoom = page.getByLabel("Zoom percentage");
+  await page.getByRole("button", { name: "Zoom in", exact: true }).click();
+  const previousZoom = await zoom.inputValue();
+  await page.getByRole("button", { name: "Focus", exact: true }).press("Enter");
+  const trail = page.getByRole("navigation", { name: "Focus history" });
+  await expect(trail.getByRole("button")).toHaveText("HandleOrder0");
+  await page.getByLabel("Direction", { exact: true }).selectOption("outgoing");
+  await expect(page.locator("#focus-evidence")).toHaveText("Observed stack links: 1 · Instrumented links: 1");
+  await page.getByLabel("Depth", { exact: true }).selectOption("3");
+  await expect(page.locator("#focus-evidence")).toHaveText("Observed stack links: 2 · Instrumented links: 2");
+  await expect.poll(async () => (await draw(page)).points.length).toBeLessThanOrEqual(3);
+
+  const pin = page.getByRole("button", { name: "Pin focus" });
+  await pin.press("Enter");
+  await rank.getByRole("button", { name: /^HandleOrder1(?:\s|$)/ }).press("Enter");
+  await expect(trail.getByRole("button")).toHaveText("HandleOrder0");
+  await pin.press("Enter");
+  await rank.getByRole("button", { name: /^HandleOrder1(?:\s|$)/ }).press("Enter");
+  await expect(trail.getByRole("button")).toHaveText(["HandleOrder0", "HandleOrder1"]);
+  await expect(page.locator("#focus-evidence")).toHaveText("No relationships in this direction.");
+  await trail.getByRole("button", { name: "HandleOrder0" }).press("Enter");
+  await expect(trail.getByRole("button")).toHaveText("HandleOrder0");
+  await page.getByRole("button", { name: "Full map", exact: true }).press("Escape");
+  await expect(trail).toBeHidden();
+  await expect(zoom).toHaveValue(previousZoom);
+  await expect(page.getByRole("button", { name: "Focus", exact: true })).toBeFocused();
+});
+
+test("code filters apply to ranking and links, and Inspector keeps a hidden selection", async ({ page, host }) => {
+  await page.setViewportSize({ width: 640, height: 900 });
+  await installStream(page);
+  await page.goto(host.url);
+  const signature = "(System.Collections.Generic.Dictionary<System.String,System.String>)".repeat(4);
+  const topology = [
+    { ...modules[0] },
+    { ...modules[1] },
+    { ...modules[2], library: "third-party" },
+    { ...methods[0], typeName: "Shop.Orders.Service", signature },
+    { ...methods[1] },
+    { ...methods[11], typeName: "Catalog.Client" }
+  ];
+  await update(page, 1, {
+    nodes: topology,
+    relationships: [
+      { sourceId: "work-0", targetId: "work-11", evidence: "stack-adjacency" },
+      { sourceId: "work-0", targetId: "work-11", evidence: "instrumented-call" }
+    ],
+    measurements: [
+      { nodeId: "work-0", metric: "cpu", value: 52, complete: true, quality: "estimated" },
+      { nodeId: "work-11", metric: "cpu", value: 100, complete: true, quality: "estimated" }
+    ]
+  });
+  await page.getByLabel("Ranking view").selectOption("methods");
+  const ranking = page.locator("#cpu-ranking");
+  await ranking.getByRole("button", { name: /^HandleOrder0/ }).click();
+  await page.locator("#details summary").click();
+  await expect(page.locator("#selection-metadata")).toContainText("Shop.Orders.Service.HandleOrder0");
+  await expect(page.locator("#selection-metadata")).toContainText(signature);
+  const callee = page.getByRole("list", { name: "Callees" }).getByRole("button");
+  await expect(callee).toContainText("Observed stack adjacency");
+  await expect(callee).toContainText("Instrumented caller-to-callee link");
+  await callee.press("Enter");
+  await expect(page.locator("#selection-name")).toHaveText("Catalog / HandleOrder11");
+  await expect(ranking.getByRole("button", { name: /^HandleOrder11/ })).toHaveAttribute("aria-current", "true");
+  const caller = page.getByRole("list", { name: "Callers" }).getByRole("button");
+  await expect(caller).toContainText("Shop.Orders.Service.HandleOrder0");
+  await caller.click();
+
+  await page.getByRole("button", { name: "Code filters" }).click();
+  await page.getByLabel("Code", { exact: true }).selectOption("dependencies");
+  await expect(page.locator("#selection-filtered")).toBeVisible();
+  await expect(page.locator("#selection-name")).toHaveText("Orders / HandleOrder0");
+  await expect(ranking.getByRole("button")).toHaveCount(1);
+  await expect(ranking).toContainText("HandleOrder11");
+  await expect(callee).toHaveCount(0);
+  await expect(page.locator("#filter-status")).toContainText("Missing filter data");
+  await page.getByLabel("My assemblies (comma-separated)").fill("Orders");
+  await page.getByLabel("Code", { exact: true }).selectOption("application");
+  await page.getByLabel("Namespace or type prefix").fill("Shop.Orders");
+  await page.getByLabel("Active only").check();
+  await page.getByLabel("Minimum rate").fill("50");
+  await expect(ranking.getByRole("button")).toHaveCount(1);
+  await expect(ranking).toContainText("HandleOrder0");
+  await expect(page.locator("#selection-filtered")).toBeHidden();
+  await page.getByLabel("Minimum rate").fill("53");
+  await expect(ranking.getByRole("button")).toHaveCount(0);
+  await expect(page.locator("#selection-filtered")).toBeVisible();
+  await page.getByRole("button", { name: "Reset filters" }).click();
+  await page.getByLabel("Assembly", { exact: true }).selectOption("Catalog");
+  await expect(ranking.getByRole("button")).toHaveCount(1);
+  await expect(ranking).toContainText("HandleOrder11");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(640);
+});
+
+test("method history seeks unequal windows and preserves missing readings and measured zeros", async ({ page, host }) => {
+  await installStream(page);
+  await page.goto(host.url);
+  const send = (version: number, startMs: number, endMs: number, value: number | null) => update(page, version, {
+    startMs, endMs, measurements: [
+      ...(value == null ? [] : [{ nodeId: "work-0", metric: "cpu", value, complete: true, quality: "estimated" }]),
+      { nodeId: "work-1", metric: "cpu", value: 50, complete: true, quality: "estimated" }
+    ]
+  });
+  await send(1, 0, 500, 0);
+  await send(2, 500, 1_700, null);
+  await send(3, 2_000, 4_000, 120);
+  await page.getByLabel("Ranking view").selectOption("current-methods");
+  const ranking = page.locator("#cpu-ranking");
+  await ranking.getByRole("button", { name: /^HandleOrder0/ }).click();
+  await page.locator("#details summary").click();
+  const cursor = page.getByLabel("History window");
+  const reading = page.locator("#method-history-reading");
+  await expect(reading).toHaveText("CPU · 2,000–4,000 ms · 60 ms/s · estimated · Gap before window");
+  await expect(cursor).toBeVisible();
+  await expect(cursor).toBeEnabled();
+  await cursor.focus();
+  await expect(cursor).toBeFocused();
+  await cursor.press("ArrowLeft");
+  await expect(reading).toHaveText("CPU · 500–1,700 ms · Unavailable");
+  await expect(page.getByLabel("Recent windows")).toHaveValue("500");
+  await cursor.press("Home");
+  await expect(reading).toHaveText("CPU · 0–500 ms · 0 ms/s · estimated");
+  await expect(page.getByLabel("Recent windows")).toHaveValue("0");
+  await ranking.getByRole("button", { name: /^HandleOrder1(?:\s|$)/ }).click();
+  await expect(reading).toHaveText("CPU · 0–500 ms · 100 ms/s · estimated");
+  await page.getByRole("button", { name: "Resume", exact: true }).click();
+  await expect(reading).toHaveText("CPU · 2,000–4,000 ms · 25 ms/s · estimated · Gap before window");
+});
+
+test("timeline weights unequal windows, marks gaps and rejects overlaps", async ({ page, host }) => {
+  await installStream(page);
+  await page.goto(host.url);
+  const send = (version: number, startMs: number, endMs: number, value: number) => update(page, version, {
+    startMs, endMs,
+    measurements: [
+      { nodeId: "work-0", metric: "cpu", value, complete: true, quality: "estimated" },
+      ...(version === 1 ? [{ nodeId: "work-1", metric: "cpu", value: 200, complete: true, quality: "estimated" }] : [])
+    ]
+  });
+  await send(1, 0, 500, 100);
+  await send(2, 500, 2_000, 50);
+  await send(3, 3_000, 4_000, 150);
+  await page.getByLabel("Ranking view").selectOption("current-methods");
+  await page.getByRole("button", { name: "Timeline" }).click();
+  const rangeStart = page.getByLabel("From window");
+  const rangeEnd = page.getByLabel("Through window");
+  const show = page.getByRole("button", { name: "Show range" });
+  const rank = page.locator("#cpu-ranking");
+  const summary = page.locator("#timeline-status");
+  await rangeStart.selectOption("0/500");
+  await rangeEnd.selectOption("500/2000");
+  await show.click();
+  await expect(rank.getByRole("button", { name: /^HandleOrder0/ })).toContainText("75 ms/s");
+  await expect(rank.getByRole("button", { name: /^HandleOrder1(?:\s|$)/ })).toContainText("Unavailable");
+  await expect(summary).toContainText("2,000 / 2,000 ms");
+  await rangeEnd.selectOption("3000/4000");
+  await show.click();
+  await expect(rank.getByRole("button", { name: /^HandleOrder0/ })).toContainText("100 ms/s (partial)");
+  await expect(summary).toContainText("3,000 / 4,000 ms");
+  const download = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Save snapshot" }).click();
+  const exported = JSON.parse(await readFile((await (await download).path())!, "utf8")).snapshot;
+  expect(exported.range).toEqual({ coveredMs: 3_000, windowCount: 3 });
+  expect(exported.loss).toContainEqual({ kind: "source-gap" });
+  await page.getByRole("button", { name: "Compare", exact: true }).click();
+  const comparison = page.getByRole("dialog", { name: "Compare windows" });
+  const load = (snapshot: object) => comparison.getByLabel("Load current snapshot").setInputFiles({
+    name: "range.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify({ formatVersion: 1, snapshot }))
+  });
+  await load(exported);
+  await expect(comparison.getByLabel("Current window", { exact: true })).toHaveValue("@file");
+  await expect(comparison).toContainText("Partial readings 1");
+  await load({ ...exported, range: { coveredMs: 1, windowCount: 3 } });
+  await expect(comparison).toContainText("Invalid comparison file.");
+  await comparison.getByRole("button", { name: "Close", exact: true }).click();
+  await page.getByRole("button", { name: "Resume", exact: true }).click();
+  await expect(rank.getByRole("button", { name: /^HandleOrder0/ })).toContainText("150 ms/s");
+  await send(4, 3_500, 4_500, 100);
+  await rangeEnd.selectOption("3500/4500");
+  await show.click();
+  await expect(summary).toHaveText("The range contains overlapping windows.");
+  await expect(page.getByRole("button", { name: "Pause", exact: true })).toBeVisible();
+});
+
+test("timeline evicts old windows and keeps the paused selection", async ({ page, host }) => {
+  await installStream(page);
+  await page.goto(host.url);
+  for (let version = 1; version <= 60; version++) await update(page, version);
+  await page.getByRole("button", { name: "Pause", exact: true }).click();
+  await page.getByLabel("Recent windows").selectOption("0");
+  await update(page, 61);
+  await update(page, 62);
+  await page.getByRole("button", { name: "Timeline" }).click();
+  const options = page.getByLabel("From window").locator("option");
+  await expect(options).toHaveCount(60);
+  await expect(options.first()).toHaveAttribute("value", "2000/3000");
+  await expect(page.getByLabel("Recent windows")).toHaveValue("0");
+  await page.getByRole("button", { name: "Resume", exact: true }).click();
+  await expect(page.locator("#timeline-status")).toContainText("61,000–62,000 ms");
+});
+
+test("a full range of 4096 resolved stack frames exports without the unused sentinel", async ({ page, host }) => {
+  await installStream(page);
+  await page.goto(host.url);
+  const frames = Array.from({ length: 4096 }, (_, i) => ({
+    id: `frame-${i}`, kind: "method", label: `Call${i}`, parentId: "alpha"
+  }));
+  for (const version of [1, 2]) {
+    const frameIds = [null, ...frames.slice((version - 1) * 2048, version * 2048).map(frame => frame.id)];
+    const stacks = Array.from({ length: 16 }, (_, path) => ({
+      frames: Array.from({ length: 128 }, (_, i) => path * 128 + i + 1), samples: 1
+    }));
+    await update(page, version, { nodes: [...nodes, ...frames],
+      stackProfile: { frameIds, stacks, droppedSamples: 0, incomplete: false } });
+  }
+  await page.getByRole("button", { name: "Timeline" }).click();
+  await page.getByLabel("From window").selectOption("0/1000");
+  await page.getByLabel("Through window").selectOption("1000/2000");
+  await page.getByRole("button", { name: "Show range" }).click();
+  await page.getByRole("button", { name: "Stacks", exact: true }).click();
+  const download = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Export speedscope" }).click();
+  const buffer = await readFile(await (await download).path());
+  const profile = JSON.parse(buffer.toString());
+  expect(profile.shared.frames).toHaveLength(4096);
+  expect(profile.shared.frames[profile.profiles[0].samples.at(-1).at(-1)].name).toBe("Call4095");
+  await page.keyboard.press("Escape");
+  await page.locator("#open-recording").click();
+  await page.getByLabel("Open recording").setInputFiles({ name: "range.json", mimeType: "application/json", buffer });
+  await expect(page.locator("#source-status")).toHaveText("Replay");
+});
+
+test("sampled stacks show self and inclusive counts and open frames in Inspector", async ({ page, host }) => {
+  await installStream(page);
+  await page.goto(host.url);
+  await update(page, 1, {
+    stackProfile: { frameIds: [null, "work-0", "work-11", "work-2"], droppedSamples: 1, incomplete: true,
+      stacks: [{ frames: [1, 1, 2], samples: 6 }, { frames: [1], samples: 2 }, { frames: [3, 0], samples: 2 }] }
+  });
+  await page.getByLabel("Ranking view").selectOption("current-methods");
+  await page.locator("#cpu-ranking").getByRole("button", { name: /^HandleOrder0/ }).click();
+  await page.locator("#details summary").click();
+  await expect(page.locator("#selection-values")).toContainText("Self CPU samples2 / 10 · 20%");
+  await expect(page.locator("#selection-values")).toContainText("Inclusive CPU samples8 / 10 · 80%");
+  await expect(page.getByRole("list", { name: "Callees" })).toContainText("6 sampled stacks");
+  await page.getByRole("button", { name: "Stacks", exact: true }).click();
+  const explorer = page.getByRole("dialog", { name: "Sampled stacks" });
+  await expect(explorer).toContainText("2 unresolved leaves");
+  await expect(explorer).toContainText("1 dropped stack samples");
+  const exportFile = page.waitForEvent("download");
+  await explorer.getByRole("button", { name: "Export speedscope" }).click();
+  const speedscope = await readFile((await (await exportFile).path())!);
+  const parsed = JSON.parse(speedscope.toString());
+  expect(parsed.profiles[0]).toMatchObject({ type: "sampled", unit: "none", weights: [6, 2, 2], endValue: 10 });
+  await expect(explorer.getByRole("list", { name: "Hot paths" })).toContainText("HandleOrder0 → HandleOrder0 → HandleOrder11");
+  const root = explorer.locator(".flame-row").first().getByRole("button", { name: "HandleOrder0 · 8 sampled stacks" });
+  await expect(root).toHaveCSS("width", /^\d+(?:\.\d+)?px$/);
+  expect(await root.evaluate(node => node.style.width)).toBe("80%");
+  await explorer.getByLabel("Find frame").fill("HandleOrder11");
+  const frame = explorer.getByRole("button", { name: "HandleOrder11 · 6 sampled stacks" });
+  await expect(frame).toHaveAttribute("data-match", "true");
+  await frame.press("Enter");
+  expect(await frame.evaluate(node => node.style.width)).toBe("100%");
+  await explorer.getByRole("button", { name: "Inspect frame" }).click();
+  await expect(explorer).toBeHidden();
+  await expect(page.locator("#selection-name")).toHaveText("Catalog / HandleOrder11");
+  await page.getByRole("button", { name: "Recording", exact: true }).click();
+  await page.getByLabel("Open recording").setInputFiles({
+    name: "fixture.speedscope.json", mimeType: "application/json", buffer: speedscope
+  });
+  await expect(page.locator("#source-status")).toHaveText("Replay");
+  await page.getByRole("button", { name: "Stacks", exact: true }).click();
+  await expect(explorer).toContainText("10 retained stack samples");
+  const savePng = page.waitForEvent("download");
+  await explorer.getByRole("button", { name: "Close", exact: true }).click();
+  await page.getByRole("button", { name: "Save map PNG" }).click();
+  const bitmap = await readFile((await (await savePng).path())!);
+  expect(bitmap.subarray(0, 8)).toEqual(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]));
+  await page.locator("#groups").getByRole("button", { name: /speedscope/ }).click();
+  const saveSvg = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Save map SVG" }).click();
+  const vector = await readFile((await (await saveSvg).path())!, "utf8");
+  expect(vector).toContain('xmlns="http://www.w3.org/2000/svg"');
+  expect(vector).toContain("<path");
+  expect(vector).toContain("Line: observed stack link");
+});
+
+test("timeline exposes process counters without attributing them to methods", async ({ page, host }) => {
+  await installStream(page);
+  await page.goto(host.url);
+  await update(page, 1, { runtime: { incomplete: true, readings: [
+    { counter: "exceptions", timestampMs: 850, value: 7, intervalMs: 760 },
+    { counter: "gc-pause-ms", timestampMs: 850, value: 1.5, intervalMs: 760 },
+    { counter: "monitor-contentions", timestampMs: 850, value: 4, intervalMs: 760 },
+    { counter: "thread-pool-completed-items", timestampMs: 850, value: 12, intervalMs: 760 }
+  ], events: [
+    { kind: "gc-started", timestampMs: 860 },
+    { kind: "gc-finished", timestampMs: 861 },
+    { kind: "gc-pause", timestampMs: 862, durationMs: 1.25 },
+    { kind: "monitor-wait", timestampMs: 900, durationMs: 42 }
+  ] }, allocationProfile: {
+    incomplete: true, types: [{ typeName: "Shop.Order", bytes: 1024 }],
+    unresolvedBytes: 256, otherBytes: 0
+  } });
+  await page.getByRole("button", { name: "Timeline" }).click();
+  await expect(page.locator("#runtime-counter-source")).toContainText("Measurement loss in this interval.");
+  await expect(page.locator("#timeline-status")).toContainText("Poll included GC activity or exceptions.");
+  await expect(page.locator("#runtime-counter-values")).toContainText("Exceptions raised7 · 850 ms · Interval 760 ms");
+  await expect(page.locator("#runtime-counter-values")).toContainText("GC pause time1.5 ms · 850 ms · Interval 760 ms");
+  await expect(page.locator("#runtime-counter-values")).toContainText("Managed heap estimateUnavailable");
+  await expect(page.locator("#runtime-counter-values")).toContainText(/Monitor lock contentions4.*Interval 760 ms/);
+  await expect(page.locator("#runtime-counter-values")).toContainText(/ThreadPool work items completed12.*Interval 760 ms/);
+  await expect(page.locator("#timeline-status")).toContainText("Markers show .NET runtime events.");
+  await expect(page.locator("#runtime-event-values")).toContainText(/Monitor lock wait.*900 ms.*Duration 42 ms/);
+  await expect(page.locator("#allocation-type-source")).toContainText("Measurement loss in this interval.");
+  await expect(page.locator("#allocation-type-values")).toContainText("Shop.Order1 KiB/s");
+  await expect(page.locator("#allocation-type-values")).toContainText("Unresolved types256 B/s");
+});
+
+test("recording stops if the source changes before the first window", async ({ page, host }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(window, "showSaveFilePicker", { value: undefined, configurable: true });
+  });
+  await installStream(page);
+  await page.goto(host.url);
+  await update(page, 1);
+  await page.getByRole("button", { name: "Recording", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Recording" });
+  await dialog.getByLabel("Redact method, assembly and process names").uncheck();
+  await dialog.getByRole("button", { name: "Start recording" }).click();
+  await expect(dialog).toContainText("Recording in progress.");
+  await update(page, 1, { sessionId: "unrelated", source: { label: "Different process" } });
+  await expect(dialog).toContainText("No windows were recorded.");
+  await expect(dialog.getByRole("button", { name: "Start recording" })).toBeEnabled();
+});
+
+test("recording aborts an outstanding save when its source closes", async ({ page, host }) => {
+  await page.addInitScript(() => {
+    const picker = window as any;
+    picker.fileOperations = [];
+    picker.showSaveFilePicker = async () => ({
+      createWritable: () => new Promise(resolve => {
+        picker.fileReady = () => resolve({
+          write: async () => picker.fileOperations.push("write"),
+          abort: async () => picker.fileOperations.push("abort"),
+          close: async () => picker.fileOperations.push("close")
+        });
+      })
+    });
+  });
+  await installStream(page);
+  await page.goto(host.url);
+  await update(page, 1);
+  await page.getByRole("button", { name: "Recording", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Recording" });
+  await dialog.getByRole("button", { name: "Start recording" }).click();
+  await update(page, 2, { state: "ended" });
+  await update(page, 1, { sessionId: "replacement" });
+  await page.evaluate(() => (window as any).fileReady());
+  await expect(dialog).toContainText("No windows were recorded.");
+  expect(await page.evaluate(() => (window as any).fileOperations)).toEqual(["abort"]);
+});
+
+function recordingFile(window: object = {}, topology: object = {}) {
+  const records = [
+    { format: "codeorganism-session", version: 1, redacted: false },
+    { kind: "window", topology: { nodes, relationships, ...topology }, window: {
+      sessionId: "recorded", state: "live", version: 2, startMs: 0, endMs: 1000,
+      source: { label: "Recorded process" }, lastUpdate: "2026-01-01T00:00:00Z",
+      measurements: [], capabilities, loss: [], gaps: 0, ...window
+    } },
+    { kind: "end", windows: 1 }
+  ];
+  return { name: "fixture.cosession", mimeType: "application/octet-stream",
+    buffer: Buffer.from(records.map(item => JSON.stringify(item)).join("\n")) };
+}
+
+async function rejectRecording(page: Page, input: ReturnType<typeof recordingFile>) {
+  const dialog = page.getByRole("dialog", { name: "Recording" });
+  const field = dialog.getByLabel("Open recording");
+  await field.setInputFiles(input);
+  await expect(field).toBeEnabled();
+  await expect(dialog).toContainText("The recording is invalid");
+}
+
+test("recording import validates method identities and module hierarchy before opening replay", async ({ page, host }) => {
+  await page.goto(host.url);
+  await page.getByRole("button", { name: "Recording", exact: true }).click();
+  const identity = { assembly: "Orders", assemblyVersion: "1.0.0.0", culture: "", publicKeyToken: "",
+    moduleVersionId: "07ca2025-a579-47f2-ba81-340db295f21d", metadataToken: 0x06000001,
+    typeName: "Orders.Service", name: "HandleOrder0", signature: "()", genericArity: 0 };
+  const withMethod = (extra: object) => recordingFile({}, {
+    nodes: [modules[0], { ...methods[0], ...extra }], relationships: []
+  });
+  for (const extra of [
+    { identity: {} },
+    { identity: { ...identity, metadataToken: 0x06000000 } },
+    { identity: { ...identity, moduleVersionId: "missing" } },
+    { parentId: "work-0" },
+    { parentId: null }
+  ]) await rejectRecording(page, withMethod(extra));
+  await page.getByLabel("Open recording").setInputFiles(withMethod({ identity }));
+  await expect(page.locator("#source-status")).toHaveText("Replay");
+  await page.locator("#groups").getByRole("button", { name: /Orders/ }).click();
+  await page.locator("#groups").getByRole("button", { name: /HandleOrder0/ }).click();
+  await expect(page.locator("#selection-metadata")).toContainText("0x06000001");
+});
+
+test("recording import bounds sampled stacks and keeps file profile units out of live data", async ({ page, host }) => {
+  await page.goto(host.url);
+  await page.getByRole("button", { name: "Recording", exact: true }).click();
+  const stackProfile = { frameIds: [null, "work-0"], stacks: [{ frames: [1], samples: 5 }],
+    incomplete: false, droppedSamples: 0 };
+  const deep = { frames: Array(128).fill(1), samples: 1 };
+  for (const extra of [
+    { origin: { format: "speedscope", unit: "seconds" } },
+    { frameIds: ["work-0", null] },
+    { frameIds: [null, "alpha"] },
+    { frameIds: [null, "absent"] },
+    { droppedSamples: -1 },
+    { stacks: [{ frames: [2], samples: 1 }] },
+    { stacks: [{ frames: [1], samples: 0.5 }] },
+    { stacks: Array(33).fill(deep) }
+  ]) await rejectRecording(page, recordingFile({ stackProfile: { ...stackProfile, ...extra } }));
+  await page.getByLabel("Open recording").setInputFiles(recordingFile({ stackProfile }));
+  await page.getByRole("button", { name: "Stacks", exact: true }).click();
+  await expect(page.locator("#stack-coverage")).toContainText("5 retained stack samples");
+});
+
+test("recording import checks counter and event windows and allocation amounts", async ({ page, host }) => {
+  await page.goto(host.url);
+  await page.getByRole("button", { name: "Recording", exact: true }).click();
+  const counter = { counter: "exceptions", timestampMs: 0, value: 2, intervalMs: 1000 };
+  const event = { kind: "monitor-wait", timestampMs: 999, durationMs: 125 };
+  const runtime = { incomplete: false, readings: [counter], events: [event] };
+  const allocationProfile = { incomplete: false, types: [], unresolvedBytes: 0, otherBytes: 1024 };
+  for (const extra of [
+    { readings: [{ ...counter, timestampMs: 1000 }] },
+    { readings: [{ ...counter, intervalMs: 0 }] },
+    { readings: [{ ...counter, value: -1 }] },
+    { events: [{ ...event, durationMs: 0 }] },
+    { events: [{ ...event, timestampMs: 1000 }] },
+    { events: [{ ...event, kind: "gc-started" }] },
+    { incomplete: "false" }
+  ]) await rejectRecording(page, recordingFile({ runtime: { ...runtime, ...extra } }));
+  await rejectRecording(page, recordingFile({ allocationProfile: { ...allocationProfile, otherBytes: -1 } }));
+  await page.getByLabel("Open recording").setInputFiles(recordingFile({ runtime, allocationProfile }));
+  await page.getByRole("button", { name: "Timeline" }).click();
+  await expect(page.locator("#runtime-counter-values")).toContainText("Exceptions raised2 · 0 ms");
+  await expect(page.locator("#runtime-event-values")).toContainText(/Monitor lock wait.*999 ms.*Duration 125 ms/);
+  await expect(page.locator("#allocation-type-values")).toContainText("Other types1 KiB/s");
+});
+
+test("recording import rejects invalid coverage and keeps a measured zero distinct from unavailable", async ({ page, host }) => {
+  await page.goto(host.url);
+  await page.getByRole("button", { name: "Recording", exact: true }).click();
+  const zero = { nodeId: "work-0", metric: "calls", quality: "exact", value: 0, complete: true };
+  const unavailable = { ...zero, nodeId: "work-1", quality: "unavailable", value: null, complete: false };
+  for (const bad of [
+    { measurements: [{ ...zero, complete: false }] },
+    { measurements: [{ ...zero, value: 1.5 }] },
+    { measurements: [{ ...zero, value: 2 ** 53 }] },
+    { measurements: [{ ...zero, quality: "estimated" }] },
+    { measurements: [{ ...zero, nodeId: "missing" }] },
+    { measurements: [{ ...unavailable, complete: true }] },
+    { measurements: [zero, zero] },
+    { methodPeaks: [{ reading: zero, startMs: 0, endMs: 1001 }] },
+    { capabilities: [capabilities[0], capabilities[0]] },
+    { loss: [{ kind: "source-events", count: -1 }] },
+    { gaps: -1 }
+  ]) await rejectRecording(page, recordingFile(bad));
+  await page.getByLabel("Open recording").setInputFiles(recordingFile({ measurements: [zero, unavailable] }));
+  await page.getByRole("button", { name: "Calls", exact: true }).click();
+  await page.getByLabel("Ranking view").selectOption("current-methods");
+  await expect(page.locator('#cpu-ranking [data-node="work-0"]')).toContainText("0 calls/s");
+  await expect(page.locator('#cpu-ranking [data-node="work-1"]')).toContainText("Unavailable");
+});
+
+test("recording import repairs incomplete module zeros saved by older hosts", async ({ page, host }) => {
+  await page.goto(host.url);
+  await page.getByRole("button", { name: "Recording", exact: true }).click();
+  const reading = { nodeId: "alpha", metric: "cpu", value: 0, quality: "estimated", complete: false };
+  await page.getByLabel("Open recording").setInputFiles(recordingFile({
+    measurements: [reading, { ...reading, nodeId: "work-0", complete: true }],
+    moduleLatest: [{ reading, startMs: 0, endMs: 1000 }]
+  }));
+  await expect(page.locator("#source-status")).toHaveText("Replay");
+  await expect(page.locator('#cpu-ranking [data-node="alpha"]')).toContainText("Unavailable");
+  await page.getByLabel("Ranking view").selectOption("current-methods");
+  await expect(page.locator('#cpu-ranking [data-node="work-0"]')).toContainText("0 ms/s");
+});
+
+test("recording import rejects mixed sessions and out-of-order versions", async ({ page, host }) => {
+  await page.goto(host.url);
+  await page.getByRole("button", { name: "Recording", exact: true }).click();
+  const fixture = recordingFile();
+  const [header, first] = fixture.buffer.toString().trim().split("\n");
+  const initial = JSON.parse(first).window;
+  for (const extra of [{ sessionId: "other" }, { version: initial.version }]) {
+    const second = { kind: "window", window: { ...initial, startMs: 1000, endMs: 2000, version: 3, ...extra } };
+    const lines = [header, first, JSON.stringify(second), JSON.stringify({ kind: "end", windows: 2 })];
+    await rejectRecording(page, { ...fixture, buffer: Buffer.from(lines.join("\n")) });
+  }
+});
+
+test("exit replay updates process controls when a live source ends in the background", async ({ page, host }) => {
+  await installStream(page);
+  await page.goto(host.url);
+  await update(page, 1);
+  const detach = page.getByRole("button", { name: "Detach", exact: true });
+  await expect(detach).toBeEnabled();
+  const open = page.getByRole("button", { name: "Recording", exact: true });
+  const exit = page.getByRole("button", { name: "Exit replay" });
+  await open.click();
+  await page.getByLabel("Open recording").setInputFiles(recordingFile());
+  await expect(exit).toBeVisible();
+  await update(page, 2, { state: "ended" });
+  await exit.click();
+  await expect(detach).toBeDisabled();
+  await open.click();
+  await page.getByLabel("Open recording").setInputFiles(recordingFile());
+  await expect(exit).toBeVisible();
+  await update(page, 1, { sessionId: "replacement" });
+  await exit.click();
+  await expect(detach).toBeEnabled();
+});
+
+test("records a redacted session and replays it offline with gaps and recovery", async ({ page, host }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(window, "showSaveFilePicker", { value: undefined, configurable: true });
+  });
+  await installStream(page);
+  await page.context().route("**/*", route =>
+    new URL(route.request().url()).origin === host.url ? route.continue() : route.abort());
+  await page.goto(host.url);
+  await update(page, 1);
+  const open = page.getByRole("button", { name: "Recording", exact: true });
+  await open.click();
+  const dialog = page.getByRole("dialog", { name: "Recording" });
+  const close = dialog.getByRole("button", { name: "Close", exact: true });
+  await expect(dialog.getByLabel("Redact method, assembly and process names")).toBeChecked();
+  await dialog.getByRole("button", { name: "Start recording" }).click();
+  await expect(dialog).toContainText("Recording in progress.");
+  await close.click();
+  await update(page, 2, { source: { label: "Private process path", target: "PID 4312" } });
+  await update(page, 4);
+  await open.click();
+  const downloading = page.waitForEvent("download");
+  await dialog.getByRole("button", { name: "Stop and save" }).click();
+  const download = await downloading;
+  expect(download.suggestedFilename()).toBe("CodeOrganism.cosession");
+  const body = await readFile((await download.path())!, "utf8");
+  expect(body).not.toContain("Private process path");
+  expect(body).not.toContain("HandleOrder");
+  expect(body).not.toContain('"work-0"');
+  expect(body).not.toContain("PID 4312");
+  expect(body).toContain('"windows":2');
+  await page.reload();
+  await open.click();
+  const load = (content: string) => dialog.getByLabel("Open recording").setInputFiles({
+    name: "sample.cosession", mimeType: "application/octet-stream", buffer: Buffer.from(content)
+  });
+  await load(body);
+  await expect(page.locator("#source-status")).toHaveText("Replay");
+  await expect(page.getByLabel("Recent windows").locator("option")).toHaveCount(2);
+  await expect(page.getByLabel("Recent windows").locator("option").last()).toContainText("Gap before window");
+  await page.getByLabel("Recent windows").selectOption("1000");
+  await expect(page.getByLabel("Recent windows")).toHaveValue("1000");
+  await page.getByRole("button", { name: "Exit replay" }).click();
+  await open.click();
+  const truncated = body.trimEnd().split("\n").slice(0, -1).join("\n") + '\n{"kind"';
+  await load(truncated);
+  await expect(page.locator("#source-status")).toContainText("Opened the recoverable part");
+  await page.getByRole("button", { name: "Exit replay" }).click();
+  await open.click();
+  await load('{"format":"wrong","version":1}\n');
+  await expect(dialog).toContainText("The recording is invalid");
 });

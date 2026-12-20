@@ -6,6 +6,37 @@ namespace CodeOrganism.Tests;
 public class ConnectorMessagesTests
 {
     [Fact]
+    public void RejectsLegacyRequestsThatEnableCallProfilingWithoutAScope()
+    {
+        var target = JsonSerializer.Deserialize<AttachTarget>(
+            """{"pid":42,"profileCalls":true}""", ConnectorMessages.Json)!;
+
+        Assert.False(target.HasValidCallScope);
+        Assert.True((target with { ProfileCalls = false }).HasValidCallScope);
+        var scoped = target with { CallScope = new("Application.dll") };
+        Assert.True(scoped.HasValidCallScope);
+        Assert.False((scoped with { CpuOnly = true }).HasValidCallScope);
+        Assert.False((scoped with { ProfileCalls = false }).HasValidCallScope);
+    }
+
+    [Fact]
+    public void ChecksRuntimeEventWindowAndDuration()
+    {
+        var window = new ConnectorBatch(1, 200, 400, [], [], [], [], new([], false,
+            [new(RuntimeEventKind.GcStarted, 200), new(RuntimeEventKind.GcPause, 210, 1.5),
+                new(RuntimeEventKind.GcFinished, 211), new(RuntimeEventKind.MonitorWait, 399, 13)]));
+        Assert.Null(ConnectorMessages.Validate(window));
+        Assert.Equal("invalid-runtime-window", ConnectorMessages.Validate(window with
+        {
+            Runtime = new([], false, [new(RuntimeEventKind.GcStarted, 400)])
+        }));
+        Assert.Equal("invalid-runtime-window", ConnectorMessages.Validate(window with
+        {
+            Runtime = new([], false, [new(RuntimeEventKind.MonitorWait, 300)])
+        }));
+    }
+
+    [Fact]
     public void ReadsDocumentedRegistration()
     {
         const string json = """

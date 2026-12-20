@@ -64,7 +64,12 @@ test("settings translate the live view, update the canvas and survive a new loop
   await expect(dialog).toHaveAccessibleName("Settings");
   await expect(page.locator("#graphics-quality")).toBeFocused();
   await page.getByLabel("Graphics quality").selectOption("high");
-  await expect.poll(scale).toBe(3);
+  await expect.poll(scale).toBeGreaterThan(2);
+  expect(await scale()).toBeLessThanOrEqual(3);
+  expect(await canvas.evaluate(element => {
+    const bitmap = element as HTMLCanvasElement;
+    return bitmap.width * bitmap.height;
+  })).toBeLessThanOrEqual(1_650_000);
   await expect(canvas).toHaveAttribute("data-halo-width", "22");
   await page.getByLabel("Graphics quality").selectOption("low");
   await expect.poll(scale).toBe(1);

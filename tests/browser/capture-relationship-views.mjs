@@ -4,7 +4,9 @@ import { resolve } from "node:path";
 import { StableLayout } from "../../src/web/src/graph/layout.ts";
 import { mapFixture } from "./map-fixture.mjs";
 
-const folder = resolve(process.argv[2] ?? "specs/001-live-runtime-map/validation/relationship-captures");
+const folder = process.argv[2]
+  ? resolve(process.argv[2])
+  : resolve(import.meta.dirname, "../../build/relationship-captures");
 await mkdir(folder, { recursive: true });
 const fixture = mapFixture();
 const fixtures = [

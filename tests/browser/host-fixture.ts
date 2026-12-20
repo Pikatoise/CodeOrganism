@@ -17,9 +17,14 @@ export const test = base.extend<{ host: Host }>({
   host: async ({}, use) => {
     const children: ChildProcess[] = [];
     function start(binary: string, env: NodeJS.ProcessEnv = {}, args: string[] = [], cwd = root) {
+      const childEnv = { ...process.env };
+      for (const [key, value] of Object.entries(env)) {
+        const inheritedKey = Object.keys(childEnv).find(name => name.toUpperCase() === key.toUpperCase());
+        childEnv[inheritedKey ?? key] = value;
+      }
       const child = spawn(binary.endsWith(".dll") ? dotnet : binary,
         binary.endsWith(".dll") ? [binary, ...args] : args, {
-          cwd, env: { ...process.env, ...env }, stdio: "pipe", windowsHide: true
+          cwd, env: childEnv, stdio: "pipe", windowsHide: true
         });
       children.push(child);
       child.stderr?.resume();
@@ -28,8 +33,12 @@ export const test = base.extend<{ host: Host }>({
 
     const credential = randomBytes(24).toString("hex");
     const bundle = process.env.CODEORGANISM_TEST_BUNDLE;
+    const bundledRuntime = process.env.CODEORGANISM_TEST_SELF_CONTAINED === "1"
+      ? { DOTNET_ROOT: tmpdir(), DOTNET_ROOT_X64: tmpdir(), DOTNET_MULTILEVEL_LOOKUP: "0",
+          Path: process.env.SystemRoot + "\\System32" }
+      : {};
     const host = start(bundle ? resolve(bundle, "CodeOrganism.Host.exe") : hostDll,
-      { CODEORGANISM_PRODUCER_TOKEN: credential }, [], bundle ? tmpdir() : root);
+      { ...bundledRuntime, CODEORGANISM_PRODUCER_TOKEN: credential }, [], bundle ? tmpdir() : root);
     try {
       const url = await lineValue(host, line => /http:\/\/127\.0\.0\.1:\d+/.exec(line)?.[0]);
       await use({ url, credential, start });
