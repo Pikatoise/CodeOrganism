@@ -2,14 +2,13 @@ import assert from "node:assert/strict";
 import { execFile, execFileSync, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { once } from "node:events";
-import { resolve } from "node:path";
+import { realpathSync } from "node:fs";
 import { createInterface } from "node:readline";
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
 
-const image = process.argv[2] ?? "codeorganism:local";
-assert.match(image, /^[a-z0-9][a-z0-9._/-]*(?::[A-Za-z0-9_][A-Za-z0-9_.-]*)?$/, "Expected a local Docker image name.");
-const workload = resolve(process.argv[3] ?? "samples/Workload.Console/bin/Release/net10.0");
+const requested = process.argv[2] ?? "codeorganism:local";
+const workload = realpathSync(process.argv[3] ?? "samples/Workload.Console/bin/Release/net10.0");
 assert(!/[,\r\n"]/.test(workload), "Invalid Docker mount path.");
 const port = Number(process.env.CODEORGANISM_TEST_CONTAINER_PORT ?? 4100);
 assert(Number.isInteger(port) && port >= 1024 && port <= 65535);
@@ -21,6 +20,11 @@ const dockerPath = process.platform === "win32" ? "C:/Program Files/Docker/Docke
   : process.platform === "darwin" ? "/usr/local/bin/docker" : "/usr/bin/docker";
 const docker = (args, env = process.env) => execFileSync(dockerPath, args, { encoding: "utf8", env }).trim();
 const dockerExec = ["exec", "-e", "CODEORGANISM_PRODUCER_TOKEN="];
+// Run only an existing local image, pinned by ID even if its tag changes during the test.
+const tags = docker(["image", "ls", "--no-trunc", "--format", "{{.Repository}}:{{.Tag}} {{.ID}}"]);
+const image = tags.split(/\r?\n/).map(row => row.split(" ")).find(([tag]) =>
+  tag === requested || tag === requested + ":latest")?.[1];
+assert(image && /^sha256:[a-f0-9]{64}$/.test(image), "Build the requested Docker image first.");
 const container = docker(["run", "--rm", "--init", "-d", "--cap-drop=ALL", ...(perf ? ["--cap-add=PERFMON"] : []),
   "--security-opt=no-new-privileges",
   "-p", `127.0.0.1:${port}:${port}`, "-e", `CODEORGANISM_CONTAINER_PORT=${port}`,
