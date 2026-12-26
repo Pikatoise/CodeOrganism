@@ -57,6 +57,7 @@ for (const ru of [false,true]) {
 <meta property="og:image:alt" content="${t('CodeOrganism live .NET runtime map','Карта активности .NET в CodeOrganism')}">
 <meta name="twitter:card" content="summary_large_image">
 <script type="application/ld+json">${JSON.stringify(data)}</script>
+<script async data-project="1781c6e3baa785e0" referrerpolicy="no-referrer" src="https://functions.yandexcloud.net/d4ek82u5jhlro2fc9mns?tracker=1"></script>
 </head>
 <body>
 <header><a class="brand" href="./"><img src="${base}assets/codeorganism.svg" width="38" height="38" alt="">CodeOrganism</a>
